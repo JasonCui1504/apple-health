@@ -1,224 +1,42 @@
-"""Streaming parser for the Apple Health 'Export All Health Data' zip.
-
-* Reads export.xml straight out of the zip (never extracted to disk, so no zip-slip).
-* Uses lxml iterparse and clears elements as it goes: memory stays flat on 1 GB+ files.
-* Entity resolution, DTD loading and network access are disabled.
-* Rows are written in batches to staging tables, then merged into the main tables with
-  an anti-join, so importing the same (cumulative) export twice adds nothing.
 """
+Reading the Apple Health export.
 
-from __future__ import annotations
+On the iPhone: Health app -> profile picture -> "Export All Health Data" makes a zip.
+Inside is export.xml: a (very long) list of records like this one:
+
+    <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Dad's Apple Watch"
+            unit="count/min" startDate="2026-03-01 07:12:44 -0800" value="62"/>
+
+The file can be over a gigabyte, so we read it one record at a time instead of all at
+once, and save records to the database in batches of 100,000.
+
+Safety: the zip is read in place (never unpacked onto the disk), suspicious zips are
+refused, and the XML reader is set up so a booby-trapped file can't make it fetch other
+files or web pages.
+"""
 
 import io
 import zipfile
 from pathlib import Path
-from typing import Callable
 
 import pandas as pd
 from lxml import etree
 
-from .. import config
-from ..db import Store
-from . import apple_types as T
+from healthdash import config, db
+from healthdash.ingest import apple_types as types
 
-BATCH = 100_000
-ProgressFn = Callable[[float, str], None]
+BATCH_SIZE = 100_000
 
 
-class ImportErrorUser(Exception):
-    """An error whose message is safe and useful to show the user."""
+class ImportProblem(Exception):
+    """
+    An error with a message meant for the person using the app
+    (e.g. "That file isn't a valid zip"). Raise it with: raise ImportProblem("...")
+    """
 
 
-def open_export(path: Path) -> tuple[io.BufferedIOBase, int]:
-    """Return a readable stream of export.xml and its uncompressed size."""
-    path = Path(path)
-    if path.suffix.lower() == ".xml":
-        return open(path, "rb"), path.stat().st_size
-    try:
-        zf = zipfile.ZipFile(path)
-    except zipfile.BadZipFile as exc:
-        raise ImportErrorUser("That file isn't a valid zip. Upload the export.zip from the Health app.") from exc
-    # The main file is export.xml (name is localized in some languages); skip the CDA copy.
-    candidates = [i for i in zf.infolist()
-                  if i.filename.lower().endswith(".xml") and "cda" not in i.filename.lower()
-                  and not i.is_dir()]
-    if not candidates:
-        raise ImportErrorUser("No export.xml found in that zip. Is it an Apple Health export?")
-    info = max(candidates, key=lambda i: i.file_size)
-    if info.file_size > config.MAX_UNCOMPRESSED_BYTES:
-        raise ImportErrorUser("export.xml is unreasonably large; refusing to read it.")
-    if info.compress_size and info.file_size / info.compress_size > config.MAX_COMPRESSION_RATIO:
-        raise ImportErrorUser("That zip expands suspiciously much; refusing to read it.")
-    return zf.open(info), info.file_size
-
-
-class _Counter(io.RawIOBase):
-    """Wrap a stream to count bytes read (for progress) and enforce the size cap."""
-
-    def __init__(self, raw, total: int):
-        self.raw, self.total, self.read_bytes = raw, max(total, 1), 0
-
-    def readable(self):
-        return True
-
-    def readinto(self, b):
-        data = self.raw.read(len(b))
-        n = len(data)
-        b[:n] = data
-        self.read_bytes += n
-        if self.read_bytes > config.MAX_UNCOMPRESSED_BYTES:
-            raise ImportErrorUser("export.xml is larger than its header claimed; stopping.")
-        return n
-
-
-def _ts(s: str | None) -> str | None:
-    # "2024-03-01 07:12:44 -0800" -> local wall-clock "2024-03-01 07:12:44"
-    return s[:19] if s else None
-
-
-def parse_export(store: Store, person_id: int, path: Path, progress: ProgressFn | None = None) -> dict:
-    stream, total = open_export(path)
-    counter = _Counter(stream, total)
-    reader = io.BufferedReader(counter, buffer_size=1 << 20)
-
-    buf = {"samples": [], "events": [], "sleep": [], "workouts": [], "activity": []}
-    bp: dict[tuple, dict] = {}
-    me: dict = {}
-    added = {k: 0 for k in ("samples", "events", "sleep_segments", "workouts", "activity_summaries")}
-    seen = 0
-
-    def flush(final=False):
-        for key, table in (("samples", "samples"), ("events", "events"), ("sleep", "sleep_segments"),
-                           ("workouts", "workouts"), ("activity", "activity_summaries")):
-            if buf[key] and (final or len(buf[key]) >= BATCH):
-                _stage(store, table, buf[key])
-                buf[key] = []
-
-    with store.conn() as con:
-        for table in added:
-            con.execute(f"CREATE OR REPLACE TEMP TABLE stage_{table} AS SELECT * FROM {table} LIMIT 0")
-
-    context = etree.iterparse(reader, events=("end",), resolve_entities=False, no_network=True,
-                              load_dtd=False, huge_tree=False, recover=False)
-    try:
-        for _, el in context:
-            tag = el.tag
-            if tag == "Record":
-                _record(el, person_id, buf, bp)
-            elif tag == "Workout":
-                _workout(el, person_id, buf)
-            elif tag == "ActivitySummary":
-                _activity(el, person_id, buf)
-            elif tag == "Me":
-                me = dict(el.attrib)
-            seen += 1
-            parent = el.getparent()
-            if parent is not None and parent.tag == "HealthData":
-                el.clear()
-                while el.getprevious() is not None:
-                    del parent[0]
-            if seen % BATCH == 0:
-                flush()
-                if progress:
-                    progress(min(counter.read_bytes / counter.total, 0.99), f"Read {seen:,} records")
-    except etree.XMLSyntaxError as exc:
-        raise ImportErrorUser(f"The export file looks damaged ({exc.msg}). Try exporting again.") from exc
-    finally:
-        stream.close()
-    flush(final=True)
-
-    if progress:
-        progress(0.99, "Merging with existing data")
-    keys = {
-        "samples": "person_id, type, start_ts, end_ts, value, source",
-        "events": "person_id, type, start_ts, end_ts, value, source",
-        "sleep_segments": "person_id, start_ts, end_ts, stage, source",
-        "workouts": "person_id, activity, start_ts, source",
-        "activity_summaries": "person_id, day",
-    }
-    with store.conn() as con:
-        for table, key in keys.items():
-            added[table] = _merge(con, table, key)
-    added["bp_readings"] = _merge_bp(store, person_id, bp)
-    _apply_me(store, person_id, me)
-    added["records_read"] = seen
-    return added
-
-
-def _record(el, pid, buf, bp):
-    t = el.get("type", "")
-    start, end, src = _ts(el.get("startDate")), _ts(el.get("endDate")), el.get("sourceName")
-    if t.startswith(T.QTY):
-        try:
-            value = float(el.get("value"))
-        except (TypeError, ValueError):
-            return
-        if t in (T.BP_SYSTOLIC, T.BP_DIASTOLIC):
-            entry = bp.setdefault((start, src), {"ts": start, "source": src})
-            entry["sys" if t == T.BP_SYSTOLIC else "dia"] = value
-            return
-        suffix = t[len(T.QTY):]
-        unit = el.get("unit") or ""
-        if suffix in T.QUANTITY_TYPES:
-            v = T.normalize(suffix, value, unit)
-            if v is None:
-                return
-            name, unit = T.QUANTITY_TYPES[suffix]
-        else:
-            name, v = suffix, value  # unknown type: keep raw for future use
-        buf["samples"].append((pid, name, start, end, v, unit, src))
-    elif t == T.SLEEP:
-        stage = T.SLEEP_STAGES.get(el.get("value"))
-        if stage:
-            buf["sleep"].append((pid, start, end, stage, src))
-    elif t.startswith(T.CAT):
-        buf["events"].append((pid, t[len(T.CAT):], start, end, el.get("value"), src))
-
-
-def _workout(el, pid, buf):
-    kind = (el.get("workoutActivityType") or "").replace("HKWorkoutActivityType", "")
-    dur = _f(el.get("duration"))
-    if dur is not None and el.get("durationUnit") in ("s", "sec"):
-        dur /= 60
-    elif dur is not None and el.get("durationUnit") in ("hr", "h"):
-        dur *= 60
-    energy = distance = None
-    for st in el.iter("WorkoutStatistics"):
-        stype, total, unit = st.get("type", ""), _f(st.get("sum")), st.get("unit") or ""
-        if total is None:
-            continue
-        if stype.endswith("ActiveEnergyBurned"):
-            energy = T.normalize("ActiveEnergyBurned", total, unit)
-        elif stype.startswith(T.QTY + "Distance"):
-            distance = T.normalize("DistanceWalkingRunning", total, unit)
-    # Older exports put totals on the Workout element itself.
-    if energy is None and el.get("totalEnergyBurned"):
-        energy = T.normalize("ActiveEnergyBurned", _f(el.get("totalEnergyBurned")) or 0,
-                             el.get("totalEnergyBurnedUnit") or "kcal")
-    if distance is None and el.get("totalDistance"):
-        distance = T.normalize("DistanceWalkingRunning", _f(el.get("totalDistance")) or 0,
-                               el.get("totalDistanceUnit") or "km")
-    buf["workouts"].append((pid, kind, _ts(el.get("startDate")), _ts(el.get("endDate")),
-                            dur, energy, distance, el.get("sourceName")))
-
-
-def _activity(el, pid, buf):
-    day = el.get("dateComponents")
-    if not day:
-        return
-    buf["activity"].append((pid, day, _f(el.get("activeEnergyBurned")), _f(el.get("activeEnergyBurnedGoal")),
-                            _f(el.get("appleExerciseTime")), _f(el.get("appleExerciseTimeGoal")),
-                            _f(el.get("appleStandHours")), _f(el.get("appleStandHoursGoal"))))
-
-
-def _f(s):
-    try:
-        return float(s)
-    except (TypeError, ValueError):
-        return None
-
-
-_COLUMNS = {
+# Columns of each table, in the order we collect them.
+COLUMNS = {
     "samples": ["person_id", "type", "start_ts", "end_ts", "value", "unit", "source"],
     "events": ["person_id", "type", "start_ts", "end_ts", "value", "source"],
     "sleep_segments": ["person_id", "start_ts", "end_ts", "stage", "source"],
@@ -228,59 +46,273 @@ _COLUMNS = {
                            "exercise_goal", "stand_hours", "stand_goal"],
 }
 
-
-def _stage(store: Store, table: str, rows: list[tuple]):
-    df = pd.DataFrame(rows, columns=_COLUMNS[table])
-    cols = ", ".join(_COLUMNS[table])
-    with store.conn() as con:
-        con.register("batch_df", df)
-        con.execute(f"INSERT INTO stage_{table} ({cols}) SELECT {cols} FROM batch_df")
-        con.unregister("batch_df")
-
-
-def _merge(con, table: str, key: str) -> int:
-    cols = ", ".join(_COLUMNS[table])
-    cond = " AND ".join(f"t.{k.strip()} IS NOT DISTINCT FROM s.{k.strip()}" for k in key.split(","))
-    n = con.execute(f"""
-        INSERT INTO {table} ({cols})
-        SELECT {cols} FROM (SELECT DISTINCT ON ({key}) * FROM stage_{table}) s
-        WHERE NOT EXISTS (SELECT 1 FROM {table} t WHERE {cond})
-    """).fetchone()
-    con.execute(f"DROP TABLE stage_{table}")
-    return int(n[0]) if n else 0
+# Which columns decide that two rows are "the same record" (for skipping duplicates).
+SAME_RECORD = {
+    "samples": ["person_id", "type", "start_ts", "end_ts", "value", "source"],
+    "events": ["person_id", "type", "start_ts", "end_ts", "value", "source"],
+    "sleep_segments": ["person_id", "start_ts", "end_ts", "stage", "source"],
+    "workouts": ["person_id", "activity", "start_ts", "source"],
+    "activity_summaries": ["person_id", "day"],
+}
 
 
-def _merge_bp(store: Store, pid: int, bp: dict) -> int:
-    from .bp import insert_readings
+def import_apple_export(person_id, path, progress=None):
+    """
+    Read an export.zip (or a bare export.xml) into the database for one person.
 
-    rows = [{"ts": v["ts"], "systolic": v["sys"], "diastolic": v["dia"], "pulse": None,
-             "source": v.get("source") or "Apple Health"}
-            for v in bp.values() if "sys" in v and "dia" in v]
-    added = insert_readings(store, pid, rows)
-    # iHealth (and most cuffs) write the pulse as a separate HeartRate sample at the same instant.
-    with store.conn() as con:
-        con.execute("""
-            UPDATE bp_readings b SET pulse = s.value FROM samples s
-            WHERE b.person_id = ? AND b.pulse IS NULL AND s.person_id = b.person_id
-              AND s.type = 'heart_rate' AND s.source = b.source AND s.start_ts = b.ts""", [pid])
+    `progress` is optional: a function that gets called now and then with
+    (fraction done between 0 and 1, a short message), used for the progress bar.
+
+    Returns a summary like {"samples": 51234, "bp_readings": 40, ...} saying how many
+    NEW rows were added to each table.
+    """
+    xml_file, total_bytes = open_export_xml(path)
+
+    # Records waiting to be saved, one list per table.
+    waiting = {"samples": [], "events": [], "sleep_segments": [], "workouts": [], "activity_summaries": []}
+    added = {"samples": 0, "events": 0, "sleep_segments": 0, "workouts": 0, "activity_summaries": 0}
+    blood_pressure = {}   # (time, source) -> {"sys": .., "dia": ..}; Apple stores the two halves separately
+    about_me = {}         # birth date and sex, from the <Me> record
+    records_read = 0
+
+    reader = etree.iterparse(xml_file, events=("end",), resolve_entities=False, no_network=True,
+                             load_dtd=False, huge_tree=False)
+    try:
+        for _event, element in reader:
+            tag = element.tag
+            if tag == "Record":
+                read_record(element, person_id, waiting, blood_pressure)
+            elif tag == "Workout":
+                waiting["workouts"].append(read_workout(element, person_id))
+            elif tag == "ActivitySummary":
+                row = read_activity_summary(element, person_id)
+                if row is not None:
+                    waiting["activity_summaries"].append(row)
+            elif tag == "Me":
+                about_me = dict(element.attrib)
+
+            records_read = records_read + 1
+            forget_finished_element(element)
+
+            if records_read % BATCH_SIZE == 0:
+                save_waiting_rows(waiting, added)
+                if progress is not None:
+                    progress(fraction_read(xml_file, total_bytes), "Read {:,} records".format(records_read))
+    except etree.XMLSyntaxError as error:
+        raise ImportProblem("The export file looks damaged (" + str(error.msg) + "). Try exporting again.")
+    finally:
+        xml_file.close()
+
+    if progress is not None:
+        progress(0.99, "Saving")
+    save_waiting_rows(waiting, added)
+    added["bp_readings"] = save_blood_pressure(person_id, blood_pressure)
+    fill_in_profile(person_id, about_me)
+    added["records_read"] = records_read
     return added
 
 
-def _apply_me(store: Store, pid: int, me: dict):
-    person = store.person(pid)
-    if not person:
+# ---------------------------------------------------------------------------------
+# Opening the file
+# ---------------------------------------------------------------------------------
+def open_export_xml(path):
+    """Find export.xml (inside the zip, or the file itself) and open it for reading."""
+    path = Path(path)
+    if path.suffix.lower() == ".xml":
+        return open(path, "rb"), path.stat().st_size
+
+    try:
+        zip_file = zipfile.ZipFile(path)
+    except zipfile.BadZipFile:
+        raise ImportProblem("That file isn't a valid zip. Upload the export.zip from the Health app.")
+
+    # The zip holds export.xml (its name is translated on some phones) plus a second,
+    # medical-records copy called export_cda.xml, which we skip. Pick the biggest .xml.
+    best = None
+    for item in zip_file.infolist():
+        name = item.filename.lower()
+        if name.endswith(".xml") and "cda" not in name and not item.is_dir():
+            if best is None or item.file_size > best.file_size:
+                best = item
+    if best is None:
+        raise ImportProblem("No export.xml found in that zip. Is it an Apple Health export?")
+
+    # Zip bombs: tiny files that unpack into enormous ones.
+    if best.file_size > config.MAX_UNCOMPRESSED_BYTES:
+        raise ImportProblem("export.xml is unreasonably large; refusing to read it.")
+    if best.compress_size and best.file_size / best.compress_size > config.MAX_COMPRESSION_RATIO:
+        raise ImportProblem("That zip expands suspiciously much; refusing to read it.")
+
+    return zip_file.open(best), best.file_size
+
+
+def fraction_read(xml_file, total_bytes):
+    try:
+        return min(xml_file.tell() / max(total_bytes, 1), 0.99)
+    except (OSError, ValueError):
+        return 0.5
+
+
+def forget_finished_element(element):
+    """Free the memory used by records we've already handled (keeps memory use flat)."""
+    parent = element.getparent()
+    if parent is not None and parent.tag == "HealthData":
+        element.clear()
+        while element.getprevious() is not None:
+            del parent[0]
+
+
+# ---------------------------------------------------------------------------------
+# Reading each kind of record
+# ---------------------------------------------------------------------------------
+def local_time(text):
+    """'2026-03-01 07:12:44 -0800' -> '2026-03-01 07:12:44' (the time on Dad's clock)."""
+    if not text:
+        return None
+    return text[:19]
+
+
+def to_number(text):
+    """Turn text into a number, or None if it isn't one."""
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def read_record(element, person_id, waiting, blood_pressure):
+    apple_type = element.get("type", "")
+    start = local_time(element.get("startDate"))
+    end = local_time(element.get("endDate"))
+    source = element.get("sourceName")
+
+    if apple_type.startswith(types.QUANTITY_PREFIX):
+        value = to_number(element.get("value"))
+        if value is None:
+            return
+
+        # Blood pressure arrives as two separate records (top and bottom number)
+        # with the same time; collect both halves, pair them up later.
+        if apple_type == types.BP_SYSTOLIC or apple_type == types.BP_DIASTOLIC:
+            key = (start, source)
+            if key not in blood_pressure:
+                blood_pressure[key] = {"ts": start, "source": source}
+            if apple_type == types.BP_SYSTOLIC:
+                blood_pressure[key]["sys"] = value
+            else:
+                blood_pressure[key]["dia"] = value
+            return
+
+        apple_name = apple_type[len(types.QUANTITY_PREFIX):]
+        unit = element.get("unit") or ""
+        if apple_name in types.QUANTITY_TYPES:
+            value = types.convert(apple_name, value, unit)
+            if value is None:
+                return
+            our_name, unit = types.QUANTITY_TYPES[apple_name]
+        else:
+            our_name = apple_name  # not used yet: keep it under Apple's name for later
+        waiting["samples"].append((person_id, our_name, start, end, value, unit, source))
+
+    elif apple_type == types.SLEEP:
+        stage = types.SLEEP_STAGES.get(element.get("value"))
+        if stage is not None:
+            waiting["sleep_segments"].append((person_id, start, end, stage, source))
+
+    elif apple_type.startswith(types.CATEGORY_PREFIX):
+        apple_name = apple_type[len(types.CATEGORY_PREFIX):]
+        waiting["events"].append((person_id, apple_name, start, end, element.get("value"), source))
+
+
+def read_workout(element, person_id):
+    activity = (element.get("workoutActivityType") or "").replace("HKWorkoutActivityType", "")
+
+    minutes = to_number(element.get("duration"))
+    duration_unit = element.get("durationUnit")
+    if minutes is not None and duration_unit in ("s", "sec"):
+        minutes = minutes / 60
+    if minutes is not None and duration_unit in ("hr", "h"):
+        minutes = minutes * 60
+
+    energy = None
+    distance = None
+    for statistic in element.iter("WorkoutStatistics"):
+        stat_type = statistic.get("type", "")
+        total = to_number(statistic.get("sum"))
+        unit = statistic.get("unit") or ""
+        if total is None:
+            continue
+        if stat_type.endswith("ActiveEnergyBurned"):
+            energy = types.convert("ActiveEnergyBurned", total, unit)
+        elif stat_type.startswith(types.QUANTITY_PREFIX + "Distance"):
+            distance = types.convert("DistanceWalkingRunning", total, unit)
+
+    # Older exports put the totals directly on the workout.
+    if energy is None and element.get("totalEnergyBurned"):
+        energy = types.convert("ActiveEnergyBurned", to_number(element.get("totalEnergyBurned")) or 0,
+                               element.get("totalEnergyBurnedUnit") or "kcal")
+    if distance is None and element.get("totalDistance"):
+        distance = types.convert("DistanceWalkingRunning", to_number(element.get("totalDistance")) or 0,
+                                 element.get("totalDistanceUnit") or "km")
+
+    return (person_id, activity, local_time(element.get("startDate")), local_time(element.get("endDate")),
+            minutes, energy, distance, element.get("sourceName"))
+
+
+def read_activity_summary(element, person_id):
+    day = element.get("dateComponents")
+    if not day:
+        return None
+    return (person_id, day,
+            to_number(element.get("activeEnergyBurned")), to_number(element.get("activeEnergyBurnedGoal")),
+            to_number(element.get("appleExerciseTime")), to_number(element.get("appleExerciseTimeGoal")),
+            to_number(element.get("appleStandHours")), to_number(element.get("appleStandHoursGoal")))
+
+
+# ---------------------------------------------------------------------------------
+# Saving
+# ---------------------------------------------------------------------------------
+def save_waiting_rows(waiting, added):
+    """Save every collected row to the database (skipping duplicates) and empty the lists."""
+    for table in waiting:
+        rows = waiting[table]
+        if not rows:
+            continue
+        frame = pd.DataFrame(rows, columns=COLUMNS[table])
+        added[table] = added[table] + db.insert_new_rows(table, frame, COLUMNS[table], SAME_RECORD[table])
+        waiting[table] = []
+
+
+def save_blood_pressure(person_id, blood_pressure):
+    from healthdash.ingest.blood_pressure import save_readings
+
+    readings = []
+    for pair in blood_pressure.values():
+        if "sys" in pair and "dia" in pair:
+            readings.append({"ts": pair["ts"], "systolic": pair["sys"], "diastolic": pair["dia"],
+                             "pulse": None, "source": pair["source"] or "Apple Health"})
+    added = save_readings(person_id, readings)
+
+    # The cuff saves the pulse as a separate heart-rate record at the same moment.
+    db.execute("""
+        UPDATE bp_readings SET pulse = s.value FROM samples s
+        WHERE bp_readings.person_id = ? AND bp_readings.pulse IS NULL
+          AND s.person_id = bp_readings.person_id AND s.type = 'heart_rate'
+          AND s.source = bp_readings.source AND s.start_ts = bp_readings.ts""", [person_id])
+    return added
+
+
+def fill_in_profile(person_id, about_me):
+    """Use the birth date and sex from the export, if the profile doesn't have them yet."""
+    person = db.get_person(person_id)
+    if person is None:
         return
-    updates = {}
-    dob = me.get("HKCharacteristicTypeIdentifierDateOfBirth")
-    if dob and not person.get("birth_year"):
-        try:
-            updates["birth_year"] = int(dob[:4])
-        except ValueError:
-            pass
-    sex = me.get("HKCharacteristicTypeIdentifierBiologicalSex", "")
-    if sex and not person.get("sex"):
-        mapped = {"HKBiologicalSexMale": "male", "HKBiologicalSexFemale": "female"}.get(sex)
-        if mapped:
-            updates["sex"] = mapped
-    if updates:
-        store.update_person(pid, **updates)
+    birth_date = about_me.get("HKCharacteristicTypeIdentifierDateOfBirth")
+    if birth_date and not person.get("birth_year") and birth_date[:4].isdigit():
+        db.update_person(person_id, birth_year=int(birth_date[:4]))
+    sex = about_me.get("HKCharacteristicTypeIdentifierBiologicalSex", "")
+    if not person.get("sex"):
+        if sex == "HKBiologicalSexMale":
+            db.update_person(person_id, sex="male")
+        elif sex == "HKBiologicalSexFemale":
+            db.update_person(person_id, sex="female")

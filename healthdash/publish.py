@@ -1,13 +1,13 @@
-"""Build the read-only, encrypted static site for health.<your-domain>.
-
-Each person's dashboard payload is gzipped and encrypted with AES-256-GCM using a key
-derived from *their* passphrase (PBKDF2-SHA256, 600k iterations). The host only ever
-stores ciphertext; decryption happens in the viewer's browser with WebCrypto. The page
-shows a single passphrase box and lists no names: whichever blob the passphrase opens
-is the dashboard you see.
 """
+Building the read-only website (health.jascui.com).
 
-from __future__ import annotations
+For each person who has a passphrase, we take their dashboard data, compress it, and
+lock it with their passphrase (AES-256 encryption). The website only ever holds the
+locked version: it's unlocked inside the viewer's browser when they type the passphrase.
+The page lists no names, and the files have random names, so nothing leaks.
+
+Run it with:  make publish   (or the "Publish" page in the dashboard)
+"""
 
 import base64
 import gzip
@@ -21,88 +21,117 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from . import config
-from .db import Store
-from .payload import build
+from healthdash import config, db
+from healthdash.payload import build_payload
 
+# How many times the passphrase is scrambled to make the key. Higher = slower to guess.
 ITERATIONS = 600_000
-STATIC = Path(__file__).parent / "web" / "static"
-TEMPLATES = Path(__file__).parent / "web" / "templates"
-WORDS = Path(__file__).parent / "data" / "words.txt"
+LABEL = b"healthdash-v1"
+
+HERE = Path(__file__).parent
+STATIC = HERE / "web" / "static"
+TEMPLATES = HERE / "web" / "templates"
+WORDS = HERE / "data" / "words.txt"
+
+# Security headers for the website (stop search engines, caching, and outside scripts).
+HEADERS = {
+    "X-Robots-Tag": "noindex, nofollow",
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": ("default-src 'self'; script-src 'self'; style-src 'self'; "
+                                "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; "
+                                "base-uri 'none'; form-action 'none'"),
+}
 
 
-def suggest_passphrase(n: int = 6) -> str:
-    words = [w.strip() for w in WORDS.read_text().split() if w.strip()]
-    return "-".join(secrets.choice(words) for _ in range(n))
+def suggest_passphrase(word_count=6):
+    """Random words joined by dashes, e.g. 'maple-orbit-cactus-ferry-lunar-plum'."""
+    words = WORDS.read_text().split()
+    chosen = []
+    for _ in range(word_count):
+        chosen.append(secrets.choice(words))
+    return "-".join(chosen)
 
 
-def passphrase_problem(p: str | None) -> str | None:
-    if not p:
+def passphrase_problem(passphrase):
+    """Returns a message if the passphrase isn't good enough, otherwise None."""
+    if not passphrase:
         return "No passphrase set."
-    if len(p) < 16:
+    if len(passphrase) < 16:
         return "Passphrase is too short (use at least 16 characters; 4–5 random words is ideal)."
     return None
 
 
-def _key(passphrase: str, salt: bytes) -> bytes:
+def make_key(passphrase, salt):
     kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=ITERATIONS)
     return kdf.derive(passphrase.encode("utf-8"))
 
 
-def encrypt(payload: dict, passphrase: str) -> dict:
-    salt, iv = os.urandom(16), os.urandom(12)
-    data = gzip.compress(json.dumps(payload, separators=(",", ":")).encode("utf-8"), mtime=0)
-    ct = AESGCM(_key(passphrase, salt)).encrypt(iv, data, b"healthdash-v1")
-    b64 = lambda b: base64.b64encode(b).decode()
-    return {"v": 1, "kdf": "PBKDF2-SHA256", "iter": ITERATIONS, "salt": b64(salt), "iv": b64(iv),
-            "aad": "healthdash-v1", "ct": b64(ct)}
+def to_text(raw_bytes):
+    return base64.b64encode(raw_bytes).decode()
 
 
-def decrypt(blob: dict, passphrase: str) -> dict:
-    """Python mirror of the browser code; used by tests and `healthdash verify-site`."""
-    b = lambda k: base64.b64decode(blob[k])
-    data = AESGCM(_key(passphrase, b("salt"))).decrypt(b("iv"), b("ct"), blob["aad"].encode())
-    return json.loads(gzip.decompress(data))
+def encrypt(payload, passphrase):
+    """Lock a dictionary with a passphrase. Returns a dictionary that's safe to publish."""
+    salt = os.urandom(16)
+    iv = os.urandom(12)
+    compressed = gzip.compress(json.dumps(payload, separators=(",", ":")).encode("utf-8"), mtime=0)
+    locked = AESGCM(make_key(passphrase, salt)).encrypt(iv, compressed, LABEL)
+    return {"v": 1, "kdf": "PBKDF2-SHA256", "iter": ITERATIONS, "salt": to_text(salt), "iv": to_text(iv),
+            "aad": LABEL.decode(), "ct": to_text(locked)}
 
 
-def build_site(store: Store, out: Path | None = None) -> dict:
+def decrypt(blob, passphrase):
+    """The reverse of encrypt (the browser does the same thing in site.js). Used by tests."""
+    salt = base64.b64decode(blob["salt"])
+    iv = base64.b64decode(blob["iv"])
+    locked = base64.b64decode(blob["ct"])
+    compressed = AESGCM(make_key(passphrase, salt)).decrypt(iv, locked, blob["aad"].encode())
+    return json.loads(gzip.decompress(compressed))
+
+
+def build_site(out=None):
+    """Write the whole website into a folder (default ~/HealthDash/site). Returns a summary."""
     out = Path(out or config.site_dir())
-    tmp = out.with_name(out.name + ".building")
-    shutil.rmtree(tmp, ignore_errors=True)
-    (tmp / "data").mkdir(parents=True)
-    (tmp / "static").mkdir()
-    for f in ("app.js", "charts.js", "site.js", "style.css", "favicon.svg"):
-        shutil.copy(STATIC / f, tmp / "static" / f)
-    shutil.copy(TEMPLATES / "site_index.html", tmp / "index.html")
+    building = out.with_name(out.name + ".building")
+    shutil.rmtree(building, ignore_errors=True)
+    (building / "data").mkdir(parents=True)
+    (building / "static").mkdir()
+    for name in ["app.js", "charts.js", "site.js", "style.css", "favicon.svg"]:
+        shutil.copy(STATIC / name, building / "static" / name)
+    shutil.copy(TEMPLATES / "site_index.html", building / "index.html")
 
-    published, skipped, files = [], [], []
-    for person in store.people():
+    published = []
+    skipped = []
+    files = []
+    for person in db.get_people():
         problem = passphrase_problem(person.get("publish_passphrase"))
         if problem:
             skipped.append({"name": person["name"], "reason": problem})
             continue
-        blob = encrypt(build(store, person["id"]), person["publish_passphrase"])
-        name = secrets.token_hex(8) + ".json"   # random, so file names reveal nothing
-        (tmp / "data" / name).write_text(json.dumps(blob))
-        files.append(name)
+        payload = build_payload(person["id"], include_pdf=True)
+        blob = encrypt(payload, person["publish_passphrase"])
+        filename = secrets.token_hex(8) + ".json"   # random, so file names reveal nothing
+        (building / "data" / filename).write_text(json.dumps(blob))
+        files.append(filename)
         published.append(person["name"])
-    (tmp / "data" / "manifest.json").write_text(json.dumps({"files": files}))
-    (tmp / "robots.txt").write_text("User-agent: *\nDisallow: /\n")
-    (tmp / "vercel.json").write_text(json.dumps({
-        "headers": [{"source": "/(.*)", "headers": [
-            {"key": "X-Robots-Tag", "value": "noindex, nofollow"},
-            {"key": "Cache-Control", "value": "no-store"},
-            {"key": "Referrer-Policy", "value": "no-referrer"},
-            {"key": "X-Content-Type-Options", "value": "nosniff"},
-            {"key": "Content-Security-Policy", "value":
-                "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-                "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"},
-        ]}]}, indent=2))
-    (tmp / "_headers").write_text(  # same headers for Cloudflare Pages / Netlify
-        "/*\n  X-Robots-Tag: noindex, nofollow\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer\n"
-        "  X-Content-Type-Options: nosniff\n  Content-Security-Policy: default-src 'self'; script-src 'self'; "
-        "style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
-        "form-action 'none'\n")
+
+    (building / "data" / "manifest.json").write_text(json.dumps({"files": files}))
+    (building / "robots.txt").write_text("User-agent: *\nDisallow: /\n")
+
+    # The same headers, in the formats Vercel and Netlify/Cloudflare expect.
+    header_list = []
+    for key, value in HEADERS.items():
+        header_list.append({"key": key, "value": value})
+    vercel = {"headers": [{"source": "/(.*)", "headers": header_list}]}
+    (building / "vercel.json").write_text(json.dumps(vercel, indent=2))
+    lines = ["/*"]
+    for key, value in HEADERS.items():
+        lines.append("  " + key + ": " + value)
+    (building / "_headers").write_text("\n".join(lines) + "\n")
+
+    # Swap the new site in only once it's complete.
     shutil.rmtree(out, ignore_errors=True)
-    tmp.rename(out)
+    building.rename(out)
     return {"out": str(out), "published": published, "skipped": skipped}

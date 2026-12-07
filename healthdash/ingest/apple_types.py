@@ -1,17 +1,25 @@
-"""Mapping from Apple HealthKit identifiers to our canonical names and units.
+"""
+Translating Apple Health's names and units into ours.
 
-Canonical units: km, kcal, kg, degC, ms, bpm, %, min. Display conversion to US units
-happens in the payload layer, so the database is unit-stable even if the phone's
-locale changes between exports.
+Apple calls heart rate "HKQuantityTypeIdentifierHeartRate". We call it "heart_rate".
+Apple may record distance in miles or kilometers depending on the phone's settings;
+we always store kilometers (and convert to miles only when showing it). That way the
+database never mixes units.
+
+To start tracking a new kind of Apple Health measurement, add a line to
+QUANTITY_TYPES below. (Anything not listed is still saved under Apple's own name.)
 """
 
-from __future__ import annotations
+# Apple's prefixes for the two kinds of records.
+QUANTITY_PREFIX = "HKQuantityTypeIdentifier"
+CATEGORY_PREFIX = "HKCategoryTypeIdentifier"
 
-QTY = "HKQuantityTypeIdentifier"
-CAT = "HKCategoryTypeIdentifier"
+BP_SYSTOLIC = QUANTITY_PREFIX + "BloodPressureSystolic"
+BP_DIASTOLIC = QUANTITY_PREFIX + "BloodPressureDiastolic"
+SLEEP = CATEGORY_PREFIX + "SleepAnalysis"
 
-# HK identifier suffix -> (canonical name, canonical unit)
-QUANTITY_TYPES: dict[str, tuple[str, str]] = {
+# Apple name (without the prefix)  ->  (our name, the unit we store it in)
+QUANTITY_TYPES = {
     "HeartRate": ("heart_rate", "bpm"),
     "RestingHeartRate": ("resting_hr", "bpm"),
     "WalkingHeartRateAverage": ("walking_hr", "bpm"),
@@ -33,13 +41,10 @@ QUANTITY_TYPES: dict[str, tuple[str, str]] = {
     "WalkingSteadiness": ("walking_steadiness", "%"),
 }
 
-BP_SYSTOLIC = QTY + "BloodPressureSystolic"
-BP_DIASTOLIC = QTY + "BloodPressureDiastolic"
-SLEEP = CAT + "SleepAnalysis"
-
+# Apple's sleep values -> our short stage names.
 SLEEP_STAGES = {
     "HKCategoryValueSleepAnalysisInBed": "inbed",
-    "HKCategoryValueSleepAnalysisAsleep": "asleep",  # pre-iOS 16
+    "HKCategoryValueSleepAnalysisAsleep": "asleep",              # older iPhones
     "HKCategoryValueSleepAnalysisAsleepUnspecified": "asleep",
     "HKCategoryValueSleepAnalysisAsleepCore": "core",
     "HKCategoryValueSleepAnalysisAsleepDeep": "deep",
@@ -47,34 +52,41 @@ SLEEP_STAGES = {
     "HKCategoryValueSleepAnalysisAwake": "awake",
 }
 
-_LENGTH_TO_KM = {"km": 1.0, "m": 0.001, "mi": 1.609344, "ft": 0.0003048, "yd": 0.0009144, "cm": 1e-5}
-_ENERGY_TO_KCAL = {"kcal": 1.0, "Cal": 1.0, "cal": 0.001, "kJ": 1 / 4.184, "J": 1 / 4184}
-_MASS_TO_KG = {"kg": 1.0, "lb": 0.45359237, "g": 0.001, "st": 6.35029318}
-_SPEED_TO_KMH = {"km/hr": 1.0, "mi/hr": 1.609344, "m/s": 3.6}
+# How to turn each unit Apple might use into the unit we store.
+# (the unit we store, the unit Apple used) -> multiply by this number
+MULTIPLY = {
+    ("km", "km"): 1.0, ("km", "m"): 0.001, ("km", "mi"): 1.609344, ("km", "ft"): 0.0003048,
+    ("km", "yd"): 0.0009144, ("km", "cm"): 0.00001,
+    ("kcal", "kcal"): 1.0, ("kcal", "Cal"): 1.0, ("kcal", "cal"): 0.001, ("kcal", "kJ"): 1 / 4.184,
+    ("kcal", "J"): 1 / 4184,
+    ("kg", "kg"): 1.0, ("kg", "lb"): 0.45359237, ("kg", "g"): 0.001, ("kg", "st"): 6.35029318,
+    ("km/hr", "km/hr"): 1.0, ("km/hr", "mi/hr"): 1.609344, ("km/hr", "m/s"): 3.6,
+    ("min", "min"): 1.0, ("min", "s"): 1 / 60, ("min", "hr"): 60.0,
+}
 
 
-def normalize(suffix: str, value: float, unit: str) -> float | None:
-    """Convert a value to the canonical unit for its type. None means 'skip it'."""
-    name, canon = QUANTITY_TYPES[suffix]
-    if canon == "km":
-        f = _LENGTH_TO_KM.get(unit)
-        return value * f if f else None
-    if canon == "kcal":
-        f = _ENERGY_TO_KCAL.get(unit)
-        return value * f if f else None
-    if canon == "kg":
-        f = _MASS_TO_KG.get(unit)
-        return value * f if f else None
-    if canon == "km/hr":
-        f = _SPEED_TO_KMH.get(unit)
-        return value * f if f else None
-    if canon == "degC":
-        return (value - 32) * 5 / 9 if unit == "degF" else value
-    if canon == "%":
-        # Apple exports SpO2 as a fraction (0.97) with unit "%".
-        return value * 100 if value <= 1.0 else value
-    if canon == "min" and unit in ("s", "sec"):
-        return value / 60
-    if canon == "min" and unit in ("hr", "h"):
-        return value * 60
-    return value
+def convert(apple_name, value, apple_unit):
+    """
+    Convert one measurement into the unit we store.
+    Returns None if the unit is one we don't recognise (the value is then skipped).
+    """
+    our_name, our_unit = QUANTITY_TYPES[apple_name]
+
+    if our_unit == "degC":
+        if apple_unit == "degF":
+            return (value - 32) * 5 / 9
+        return value
+
+    if our_unit == "%":
+        # Apple stores blood oxygen as a fraction (0.97) even though the unit says "%".
+        if value <= 1.0:
+            return value * 100
+        return value
+
+    if (our_unit, apple_unit) in MULTIPLY:
+        return value * MULTIPLY[(our_unit, apple_unit)]
+
+    if our_unit in ("km", "kcal", "kg", "km/hr"):
+        return None  # a unit we can't convert: skip rather than store a wrong number
+
+    return value  # bpm, ms, counts, ...: no conversion needed

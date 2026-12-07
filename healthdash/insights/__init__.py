@@ -1,18 +1,24 @@
-"""Insight registry.
+"""
+The list of every insight the dashboard shows.
 
-Every insight is a small function registered with @insight. It declares how much data
-it needs; until it has that much it reports progress ("12 of 30 readings") instead of a
-result. To add a new analysis later, write one more function in a module here and import
-it below - nothing else needs to change. See docs/ADDING_INSIGHTS.md.
+Each entry says:
+    id         a short unique name
+    title      the heading on its card
+    question   the question it answers, in plain words
+    category   which group it appears under (see CATEGORIES)
+    need       how much data before it says anything (it shows a progress bar until then)
+    unit       what `need` counts ("sittings", "days", ...)
+    function   the Python function that does the work; it receives `data`
+               (see analysis.py) and returns finding(...) / not_enough_data(...) / needs_setup(...)
+
+To add a new insight: write a function in one of the files in this folder, then add an
+entry to INSIGHTS below. To hide one, delete or comment out its entry. The order here
+is the order on the dashboard. See docs/CODE_GUIDE.md for a worked example.
 """
 
-from __future__ import annotations
-
 import traceback
-from dataclasses import asdict, dataclass, field
-from typing import Callable
 
-from ..analysis import Context
+from healthdash.insights import blood_pressure, heart, lifestyle, links
 
 CATEGORIES = {
     "bp": "Blood pressure",
@@ -21,61 +27,91 @@ CATEGORIES = {
     "lifestyle": "Sleep & activity",
 }
 
+INSIGHTS = [
+    # ---- Blood pressure -----------------------------------------------------------
+    {"id": "bp_status", "title": "Where your blood pressure stands",
+     "question": "What has your average been over the last 30 days?",
+     "category": "bp", "need": 3, "unit": "sittings", "function": blood_pressure.where_bp_stands},
+    {"id": "bp_time_of_day", "title": "Morning vs evening",
+     "question": "Is your blood pressure different in the morning than in the evening?",
+     "category": "bp", "need": 6, "unit": "of each", "function": blood_pressure.morning_vs_evening},
+    {"id": "bp_trend", "title": "Long-term direction",
+     "question": "Is your blood pressure going up or down over the months?",
+     "category": "bp", "need": 20, "unit": "sittings", "function": blood_pressure.long_term_direction},
+    {"id": "bp_meds", "title": "Medication timing",
+     "question": "Is blood pressure lower in the hours after your dose?",
+     "category": "bp", "need": 8, "unit": "of each", "function": blood_pressure.medication_timing},
+    {"id": "bp_tags", "title": "Your notes: coffee, stress, and more",
+     "question": "Do the things you tag (coffee, stress, alcohol...) go with higher readings?",
+     "category": "bp", "need": 5, "unit": "tagged", "function": blood_pressure.your_tags},
 
-@dataclass
-class Result:
-    status: str = "ready"            # ready | collecting | needs_setup
-    have: int = 0
-    headline: str = ""
-    detail: str = ""
-    confidence: str | None = None    # clear | likely | unclear
-    tone: str = "neutral"            # good | neutral | watch
-    chart: dict | None = None
-    hint: str | None = None          # what to do to unlock / improve
+    # ---- What moves your blood pressure -----------------------------------------------
+    {"id": "sleep_vs_bp", "title": "Sleep and blood pressure",
+     "question": "Is your blood pressure higher after a short night?",
+     "category": "links", "need": 30, "unit": "sittings", "function": links.sleep_vs_bp},
+    {"id": "steps_vs_bp", "title": "Yesterday's activity and blood pressure",
+     "question": "Is your blood pressure lower the day after you walk more?",
+     "category": "links", "need": 30, "unit": "sittings", "function": links.steps_vs_bp},
+    {"id": "hrv_vs_bp", "title": "Stress signal (HRV) and blood pressure",
+     "question": "On days your heart-rate variability is low, is blood pressure higher?",
+     "category": "links", "need": 30, "unit": "sittings", "function": links.hrv_vs_bp},
+    {"id": "weekly_lag", "title": "Active weeks, later blood pressure",
+     "question": "Do more active weeks show up as lower blood pressure a week later?",
+     "category": "links", "need": 12, "unit": "weeks", "function": links.active_weeks_then_bp},
+    {"id": "discovery", "title": "Pattern scan",
+     "question": "Across everything the Watch records, what lines up most with your blood pressure?",
+     "category": "links", "need": 60, "unit": "sittings", "function": links.pattern_scan},
+
+    # ---- Heart & fitness ---------------------------------------------------------------
+    {"id": "rhr_trend", "title": "Resting heart rate trend",
+     "question": "Is your resting heart rate going down (a sign of improving fitness)?",
+     "category": "heart", "need": heart.TREND_DAYS_NEEDED, "unit": "days", "function": heart.resting_heart_rate_trend},
+    {"id": "hrv_trend", "title": "Heart-rate variability trend",
+     "question": "Is your HRV, a marker of recovery and stress, changing?",
+     "category": "heart", "need": heart.TREND_DAYS_NEEDED, "unit": "days", "function": heart.hrv_trend},
+    {"id": "recovery_watch", "title": "Recovery watch",
+     "question": "Are resting heart rate or HRV unusually off compared with your own normal?",
+     "category": "heart", "need": 28, "unit": "days", "function": heart.recovery_watch},
+    {"id": "vo2max", "title": "Cardio fitness (VO₂ max)",
+     "question": "Is your cardio fitness estimate improving?",
+     "category": "heart", "need": 6, "unit": "estimates", "function": heart.cardio_fitness},
+
+    # ---- Sleep & activity --------------------------------------------------------------
+    {"id": "sleep_consistency", "title": "Sleep schedule",
+     "question": "How regular is your bedtime, and how much do you sleep?",
+     "category": "lifestyle", "need": 14, "unit": "nights", "function": lifestyle.sleep_schedule},
+    {"id": "exercise_vs_deep_sleep", "title": "Exercise and deep sleep",
+     "question": "Do you get more deep sleep on nights after you exercise?",
+     "category": "lifestyle", "need": 30, "unit": "nights", "function": lifestyle.exercise_and_deep_sleep},
+    {"id": "activity_trend", "title": "Activity this month",
+     "question": "Are you moving more or less than the month before?",
+     "category": "lifestyle", "need": 56, "unit": "days", "function": lifestyle.activity_this_month},
+    {"id": "weekday_weekend", "title": "Weekdays vs weekends",
+     "question": "Are weekends more or less active than weekdays?",
+     "category": "lifestyle", "need": 28, "unit": "days", "function": lifestyle.weekdays_vs_weekends},
+]
 
 
-@dataclass
-class InsightSpec:
-    id: str
-    title: str
-    question: str
-    category: str
-    need: int
-    unit: str
-    fn: Callable[[Context], Result] = field(repr=False)
-    advanced: bool = False
-
-
-REGISTRY: list[InsightSpec] = []
-
-
-def insight(id, title, question, category, need, unit, advanced=False):
-    def deco(fn):
-        REGISTRY.append(InsightSpec(id, title, question, category, need, unit, fn, advanced))
-        return fn
-    return deco
-
-
-def collecting(have: int, hint: str | None = None) -> Result:
-    return Result(status="collecting", have=int(have), hint=hint)
-
-
-def run_all(ctx: Context) -> list[dict]:
-    out = []
-    for spec in REGISTRY:
+def run_all_insights(data):
+    """Run every insight and return a list of results, in the order above."""
+    results = []
+    for insight in INSIGHTS:
         try:
-            res = spec.fn(ctx)
-        except Exception:  # one broken analysis must never take down the dashboard
+            result = insight["function"](data)
+        except Exception:
+            # One broken analysis must never take down the whole dashboard.
             traceback.print_exc()
-            res = Result(status="collecting", have=0, hint="This analysis hit an error; it will retry next import.")
-        d = asdict(res)
-        d.update(id=spec.id, title=spec.title, question=spec.question, category=spec.category,
-                 category_label=CATEGORIES[spec.category], need=spec.need, unit=spec.unit,
-                 advanced=spec.advanced)
-        d["have"] = min(d["have"], spec.need) if d["status"] != "ready" else d["have"]
-        out.append(d)
-    return out
-
-
-# Register insight modules (import order = display order within a category).
-from . import blood_pressure, heart, lifestyle, links  # noqa: E402,F401
+            result = {"status": "collecting", "have": 0, "headline": "", "detail": "", "confidence": None,
+                      "tone": "neutral", "chart": None,
+                      "hint": "This analysis hit an error; it will try again after the next import."}
+        result["id"] = insight["id"]
+        result["title"] = insight["title"]
+        result["question"] = insight["question"]
+        result["category"] = insight["category"]
+        result["category_label"] = CATEGORIES[insight["category"]]
+        result["need"] = insight["need"]
+        result["unit"] = insight["unit"]
+        if result["status"] != "ready":
+            result["have"] = min(result["have"], insight["need"])
+        results.append(result)
+    return results

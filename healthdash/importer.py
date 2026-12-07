@@ -1,6 +1,7 @@
-"""One entry point for every kind of file, plus background jobs and the inbox watcher."""
-
-from __future__ import annotations
+"""
+Bringing files in: one function for every kind of file, background imports (so a
+1 GB upload doesn't freeze the page), and the inbox folder watcher.
+"""
 
 import hashlib
 import json
@@ -9,151 +10,160 @@ import threading
 import time
 import traceback
 import uuid
-from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config
-from .db import Store
-from .ingest import bp as bp_ingest
-from .ingest.apple_export import ImportErrorUser, parse_export
-from .metrics import rebuild_daily
+from healthdash import db
+from healthdash.ingest.apple_export import ImportProblem, import_apple_export
+from healthdash.ingest.blood_pressure import import_blood_pressure_csv
+from healthdash.metrics import rebuild_daily
 
-SUPPORTED = (".zip", ".xml", ".csv")
-
-
-def sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+FILE_TYPES = [".zip", ".xml", ".csv"]
 
 
-def import_file(store: Store, pid: int, path: Path, filename: str | None = None, progress=None) -> dict:
+def import_file(person_id, path, filename=None, progress=None):
+    """
+    Import one file for one person, then rebuild their daily summary.
+    .zip / .xml -> Apple Health export;  .csv -> blood pressure log.
+    Raises ImportProblem with a readable message if something's wrong.
+    """
     path = Path(path)
     filename = filename or path.name
-    ext = Path(filename).suffix.lower()
-    if ext not in SUPPORTED:
-        raise ImportErrorUser("Upload the export.zip from the Health app, or a blood pressure .csv file.")
-    digest = sha256(path)
-    with store.conn() as con:
-        uid = con.execute("INSERT INTO uploads (person_id, filename, kind, sha256, status) VALUES (?, ?, ?, ?, 'running') "
-                          "RETURNING id", [pid, filename, "csv" if ext == ".csv" else "apple", digest]).fetchone()[0]
+    extension = Path(filename).suffix.lower()
+    if extension not in FILE_TYPES:
+        raise ImportProblem("Upload the export.zip from the Health app, or a blood pressure .csv file.")
+
+    kind = "csv" if extension == ".csv" else "apple"
+    upload_id = db.query_value(
+        "INSERT INTO uploads (person_id, filename, kind, sha256, status) VALUES (?, ?, ?, ?, 'running') RETURNING id",
+        [person_id, filename, kind, file_fingerprint(path)])
+
     try:
-        if ext == ".csv":
-            summary = bp_ingest.import_csv(store, pid, path)
+        if kind == "csv":
+            summary = import_blood_pressure_csv(person_id, path)
         else:
-            summary = parse_export(store, pid, path, progress)
-        if progress:
+            summary = import_apple_export(person_id, path, progress)
+        if progress is not None:
             progress(0.995, "Updating daily summaries")
-        rebuild_daily(store, pid)
+        rebuild_daily(person_id)
         status = "done"
-    except ImportErrorUser as exc:
-        summary, status = {"error": str(exc)}, "failed"
-    except Exception as exc:  # unexpected: keep the message, log the trace
+    except ImportProblem as problem:
+        summary = {"error": str(problem)}
+        status = "failed"
+    except Exception as error:
         traceback.print_exc()
-        summary, status = {"error": f"Unexpected error: {exc}"}, "failed"
-    with store.conn() as con:
-        con.execute("UPDATE uploads SET status = ?, summary = ? WHERE id = ?", [status, json.dumps(summary), uid])
+        summary = {"error": "Unexpected error: " + str(error)}
+        status = "failed"
+
+    db.execute("UPDATE uploads SET status = ?, summary = ? WHERE id = ?", [status, json.dumps(summary), upload_id])
     if status == "failed":
-        raise ImportErrorUser(summary["error"])
+        raise ImportProblem(summary["error"])
     return summary
 
 
-# ---- background jobs (so a 1 GB upload doesn't freeze the page) -----------------------
-
-@dataclass
-class Job:
-    id: str
-    person_id: int
-    filename: str
-    status: str = "queued"      # queued | running | done | failed
-    progress: float = 0.0
-    message: str = "Waiting to start"
-    summary: dict = field(default_factory=dict)
+def file_fingerprint(path):
+    """A short code that's the same for identical files (kept in the import history)."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        chunk = file.read(1024 * 1024)
+        while chunk:
+            digest.update(chunk)
+            chunk = file.read(1024 * 1024)
+    return digest.hexdigest()
 
 
-JOBS: dict[str, Job] = {}
+# ---------------------------------------------------------------------------------
+# Background imports. Each job is a small dictionary the progress bar asks about.
+# ---------------------------------------------------------------------------------
+JOBS = {}
 
 
-def start_job(store: Store, pid: int, path: Path, filename: str, cleanup: bool = True,
-              on_done=None) -> Job:
-    job = Job(id=uuid.uuid4().hex[:12], person_id=pid, filename=filename)
-    JOBS[job.id] = job
+def start_import_in_background(person_id, path, filename, delete_file_after=True, when_done=None):
+    """Start importing without waiting. Returns the job's id (used by the progress bar)."""
+    job_id = uuid.uuid4().hex[:12]
+    JOBS[job_id] = {"id": job_id, "person_id": person_id, "filename": filename, "status": "queued",
+                    "progress": 0.0, "message": "Waiting to start", "summary": {}}
+    thread = threading.Thread(target=run_import_job, daemon=True,
+                              args=(job_id, person_id, path, filename, delete_file_after, when_done))
+    thread.start()
+    return job_id
 
-    def progress(frac, msg):
-        job.progress, job.message = frac, msg
 
-    def run():
-        job.status, job.message = "running", "Reading file"
+def run_import_job(job_id, person_id, path, filename, delete_file_after, when_done):
+    job = JOBS[job_id]
+
+    def report_progress(fraction, message):
+        job["progress"] = fraction
+        job["message"] = message
+
+    job["status"] = "running"
+    job["message"] = "Reading file"
+    try:
+        job["summary"] = import_file(person_id, path, filename, report_progress)
+        job["status"] = "done"
+        job["progress"] = 1.0
+        job["message"] = "Done"
+        if when_done is not None:
+            when_done(person_id)
+    except ImportProblem as problem:
+        job["status"] = "failed"
+        job["message"] = str(problem)
+    finally:
+        if delete_file_after:
+            Path(path).unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------------------------
+# Inbox folders (e.g. a shared iCloud Drive folder Dad saves exports into)
+# ---------------------------------------------------------------------------------
+def watch_inboxes_forever(seconds_between_checks=30, when_imported=None):
+    """Check every person's inbox folder every 30 seconds. Runs in the background."""
+    sizes_last_time = {}
+    while True:
         try:
-            job.summary = import_file(store, pid, path, filename, progress)
-            job.status, job.progress, job.message = "done", 1.0, "Done"
-            if on_done:
-                on_done(pid)
-        except ImportErrorUser as exc:
-            job.status, job.message = "failed", str(exc)
-        finally:
-            if cleanup:
-                Path(path).unlink(missing_ok=True)
-
-    threading.Thread(target=run, daemon=True).start()
-    return job
+            check_inboxes_once(sizes_last_time, when_imported)
+        except Exception:
+            traceback.print_exc()
+        time.sleep(seconds_between_checks)
 
 
-# ---- inbox watcher ----------------------------------------------------------------------
+def start_inbox_watcher(when_imported=None):
+    thread = threading.Thread(target=watch_inboxes_forever, kwargs={"when_imported": when_imported}, daemon=True)
+    thread.start()
 
-class InboxWatcher(threading.Thread):
-    """Polls each person's inbox folder (e.g. a shared iCloud Drive folder) for new files.
 
-    A file is imported once it has stopped changing size (iCloud downloads in pieces).
-    Imported files are moved into an `imported/` subfolder so the inbox stays tidy.
+def check_inboxes_once(sizes_last_time, when_imported=None):
     """
+    Import any new file in any inbox. A file is only imported once its size has stopped
+    changing between two checks (iCloud downloads files in pieces). Imported files are
+    moved into an "imported" folder inside the inbox. Returns the names imported.
+    """
+    imported = []
+    for person in db.get_people():
+        if not person.get("inbox_dir"):
+            continue
+        inbox = Path(person["inbox_dir"]).expanduser()
+        if not inbox.is_dir():
+            continue
+        for file in sorted(inbox.iterdir()):
+            if not file.is_file() or file.name.startswith(".") or file.suffix.lower() not in FILE_TYPES:
+                continue
+            size = file.stat().st_size
+            if sizes_last_time.get(str(file)) != size:
+                sizes_last_time[str(file)] = size   # still arriving: look again next time
+                continue
+            sizes_last_time.pop(str(file), None)
 
-    def __init__(self, store: Store, interval: float = 30, on_imported=None):
-        super().__init__(daemon=True)
-        self.store, self.interval, self.on_imported = store, interval, on_imported
-        self._sizes: dict[Path, int] = {}
-        self._stop = threading.Event()
-
-    def stop(self):
-        self._stop.set()
-
-    def run(self):
-        while not self._stop.is_set():
+            done_folder = inbox / "imported"
+            done_folder.mkdir(exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
             try:
-                self.scan_once()
-            except Exception:
-                traceback.print_exc()
-            self._stop.wait(self.interval)
-
-    def scan_once(self) -> list[str]:
-        imported = []
-        for person in self.store.people():
-            inbox = person.get("inbox_dir")
-            if not inbox:
-                continue
-            inbox = Path(inbox).expanduser()
-            if not inbox.is_dir():
-                continue
-            for f in sorted(inbox.iterdir()):
-                if not f.is_file() or f.suffix.lower() not in SUPPORTED or f.name.startswith("."):
-                    continue
-                size = f.stat().st_size
-                if self._sizes.get(f) != size:  # still syncing; check again next round
-                    self._sizes[f] = size
-                    continue
-                self._sizes.pop(f, None)
-                done_dir = inbox / "imported"
-                done_dir.mkdir(exist_ok=True)
-                try:
-                    import_file(self.store, person["id"], f)
-                    target = done_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{f.name}"
-                except ImportErrorUser as exc:
-                    print(f"[inbox] {f.name}: {exc}")
-                    target = done_dir / f"FAILED-{time.strftime('%Y%m%d-%H%M%S')}-{f.name}"
-                shutil.move(str(f), target)
-                imported.append(f.name)
-                if self.on_imported:
-                    self.on_imported(person["id"])
-        return imported
+                import_file(person["id"], file)
+                destination = done_folder / (stamp + "-" + file.name)
+            except ImportProblem as problem:
+                print("[inbox] " + file.name + ": " + str(problem))
+                destination = done_folder / ("FAILED-" + stamp + "-" + file.name)
+            shutil.move(str(file), destination)
+            imported.append(file.name)
+            if when_imported is not None:
+                when_imported(person["id"])
+    return imported

@@ -1,79 +1,86 @@
 import json
+import shutil
+import time
 
 from fastapi.testclient import TestClient
 
-from healthdash.importer import import_file
+from healthdash import db
+from healthdash.importer import check_inboxes_once, import_file
 from healthdash.publish import build_site, decrypt, suggest_passphrase
 from healthdash.web.app import create_app
 
 
-def test_site_is_encrypted_and_only_opens_with_right_passphrase(store, export_zip, tmp_path):
-    a = store.add_person("Dad", publish_passphrase="correct horse battery staple")
-    store.add_person("Mom")  # no passphrase -> not published
-    import_file(store, a, export_zip)
-    res = build_site(store, tmp_path / "site")
-    assert res["published"] == ["Dad"] and res["skipped"][0]["name"] == "Mom"
+def test_website_is_locked_and_only_opens_with_the_right_passphrase(home, export_zip, tmp_path):
+    dad = db.add_person("Dad", publish_passphrase="correct horse battery staple")
+    db.add_person("Mom")   # no passphrase -> not published
+    import_file(dad, export_zip)
+    result = build_site(tmp_path / "site")
+    assert result["published"] == ["Dad"] and result["skipped"][0]["name"] == "Mom"
     files = json.loads((tmp_path / "site/data/manifest.json").read_text())["files"]
     assert len(files) == 1
     raw = (tmp_path / "site/data" / files[0]).read_text()
-    assert "Dad" not in raw and "systolic" not in raw  # ciphertext only
+    assert "Dad" not in raw and "systolic" not in raw   # only scrambled data
     blob = json.loads(raw)
-    assert decrypt(blob, "correct horse battery staple")["person"]["name"] == "Dad"
+    unlocked = decrypt(blob, "correct horse battery staple")
+    assert unlocked["person"]["name"] == "Dad"
+    assert unlocked["report_pdf"]   # the PDF travels with the locked data
     try:
         decrypt(blob, "wrong passphrase entirely")
-        raise AssertionError("decrypted with wrong passphrase")
-    except Exception as exc:
-        assert "InvalidTag" in type(exc).__name__
-    for f in ("index.html", "static/app.js", "static/site.js", "robots.txt", "vercel.json", "_headers"):
-        assert (tmp_path / "site" / f).exists()
+        raise AssertionError("opened with the wrong passphrase")
+    except Exception as error:
+        assert "InvalidTag" in type(error).__name__
+    for name in ["index.html", "static/app.js", "static/site.js", "robots.txt", "vercel.json", "_headers"]:
+        assert (tmp_path / "site" / name).exists()
 
 
 def test_passphrase_suggestion():
     assert len(suggest_passphrase().split("-")) == 6
 
 
-def test_web_flow(store, export_zip):
-    client = TestClient(create_app(store, watch=False))
-    r = client.post("/people", data={"name": "Dad"}, follow_redirects=False)
-    assert r.status_code == 303
-    pid = store.people()[0]["id"]
-    for url in ("/", f"/p/{pid}", f"/p/{pid}/data", f"/p/{pid}/profile", "/publish"):
-        assert client.get(url).status_code == 200, url
-    r = client.post(f"/p/{pid}/bp", data={"when": "2026-03-01T08:00", "systolic": "131", "diastolic": "84",
-                                          "tags": ["coffee"]}, follow_redirects=False)
-    assert r.status_code == 303 and "saved" in r.headers["location"].lower()
-    assert client.get(f"/p/{pid}/payload.json").json()["bp_sessions"][0]["sys"] == 131
-    with open(export_zip, "rb") as f:
-        r = client.post(f"/p/{pid}/upload", files={"file": ("export.zip", f, "application/zip")}, follow_redirects=False)
-    assert "job=" in r.headers["location"]
-    import time
-    job = r.headers["location"].split("job=")[1]
-    for _ in range(100):
-        status = client.get(f"/api/jobs/{job}").json()["status"]
-        if status in ("done", "failed"):
+def test_clicking_through_the_dashboard(home, export_zip):
+    client = TestClient(create_app(watch_inboxes=False))
+    response = client.post("/people", data={"name": "Dad"}, follow_redirects=False)
+    assert response.status_code == 303
+    dad = db.get_people()[0]["id"]
+    for address in ["/", "/p/" + str(dad), "/p/" + str(dad) + "/data", "/p/" + str(dad) + "/profile", "/publish"]:
+        assert client.get(address).status_code == 200, address
+
+    response = client.post("/p/" + str(dad) + "/bp", follow_redirects=False,
+                           data={"when": "2026-03-01T08:00", "systolic": "131", "diastolic": "84", "tags": ["coffee"]})
+    assert response.status_code == 303 and "saved" in response.headers["location"].lower()
+    assert client.get("/p/" + str(dad) + "/payload.json").json()["bp_sessions"][0]["sys"] == 131
+
+    with open(export_zip, "rb") as file:
+        response = client.post("/p/" + str(dad) + "/upload", follow_redirects=False,
+                               files={"file": ("export.zip", file, "application/zip")})
+    assert "job=" in response.headers["location"]
+    job = response.headers["location"].split("job=")[1]
+    for _ in range(150):
+        status = client.get("/api/jobs/" + job).json()["status"]
+        if status in ["done", "failed"]:
             break
         time.sleep(0.1)
     assert status == "done"
-    client.post(f"/p/{pid}/profile", data={"name": "Dad", "birth_year": "1961", "med_name": ["Amlodipine"],
-                                           "med_time": ["08:00"], "publish_passphrase": ""})
-    assert store.person(pid)["medications"] == [{"name": "Amlodipine", "time": "08:00"}]
-    # Embedded payload can't break out of its script tag.
-    store.update_person(pid, name="</script><script>alert(1)</script>")
-    assert "</script><script>alert(1)" not in client.get(f"/p/{pid}").text
+
+    pdf = client.get("/p/" + str(dad) + "/report.pdf")
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    assert pdf.headers["content-type"] == "application/pdf"
+
+    client.post("/p/" + str(dad) + "/profile", data={"name": "Dad", "birth_year": "1961", "med_name": ["Amlodipine"],
+                                                     "med_time": ["08:00"], "publish_passphrase": ""})
+    assert db.get_person(dad)["medications"] == [{"name": "Amlodipine", "time": "08:00"}]
+    # A sneaky name can't break out of the page's data block.
+    db.update_person(dad, name="</script><script>alert(1)</script>")
+    assert "</script><script>alert(1)" not in client.get("/p/" + str(dad)).text
 
 
-def test_inbox_watcher_imports_settled_files(store, export_zip, tmp_path):
-    import shutil
-
-    from healthdash.importer import InboxWatcher
-
+def test_inbox_waits_for_files_to_finish_arriving(home, export_zip, tmp_path):
     inbox = tmp_path / "inbox"
     inbox.mkdir()
-    pid = store.add_person("Dad", inbox_dir=str(inbox))
+    dad = db.add_person("Dad", inbox_dir=str(inbox))
     shutil.copy(export_zip, inbox / "export.zip")
-    w = InboxWatcher(store)
-    assert w.scan_once() == []          # first sight: wait for size to settle
-    assert w.scan_once() == ["export.zip"]
+    sizes = {}
+    assert check_inboxes_once(sizes) == []               # first look: wait for the size to settle
+    assert check_inboxes_once(sizes) == ["export.zip"]
     assert not (inbox / "export.zip").exists() and list((inbox / "imported").iterdir())
-    with store.conn() as con:
-        assert con.execute("SELECT count(*) FROM samples WHERE person_id=?", [pid]).fetchone()[0] > 0
+    assert db.query_value("SELECT count(*) FROM samples WHERE person_id = ?", [dad]) > 0

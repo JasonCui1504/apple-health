@@ -1,137 +1,177 @@
-"""Blood pressure vs. everything the Watch records. These need the most data."""
+"""
+Blood pressure compared with everything the Watch records.
+These need the most data, because day-to-day blood pressure is noisy.
+"""
 
-from __future__ import annotations
-
-import numpy as np
-import pandas as pd
-
-from ..analysis import CONFIDENCE_TEXT, Context, bh_adjust, compare, confidence, hm, signed, spearman
-from . import Result, collecting, insight
-from .blood_pressure import _compare_chart
+from healthdash.analysis import (CONFIDENCE_TEXT, adjust_for_many_tests, compare_groups, confidence_label,
+                                 hours_and_minutes, rank_correlation, with_sign)
+from healthdash.insights.common import capitalize_first, comparison_chart, finding, not_enough_data
 
 
-def _cap(s: str) -> str:
-    return s[:1].upper() + s[1:]
+def split_in_half_and_compare(data, column, describe_value, low_label, high_label, what, hint, headline_template):
+    """
+    The shared recipe for "does X go with higher blood pressure?":
+    split the sittings into the lower half and upper half of X (e.g. shorter vs longer
+    nights), then compare the average top number of the two halves.
+    """
+    sittings = data["sittings"]
+    if len(sittings):
+        sittings = sittings.dropna(subset=[column])
+    if len(sittings) < 30:
+        return not_enough_data(len(sittings), hint)
 
+    middle = sittings[column].median()
+    lower_half = sittings[sittings[column] < middle]
+    upper_half = sittings[sittings[column] >= middle]
+    result = compare_groups(lower_half["systolic"], upper_half["systolic"])
+    if result is None:
+        return not_enough_data(len(sittings), hint)
 
-def _split_compare(ctx: Context, feature: str, need: int, fmt, low_label: str, high_label: str,
-                   what: str, hint: str, head_tpl: str) -> Result:
-    s = ctx.sessions.dropna(subset=[feature]) if len(ctx.sessions) else ctx.sessions
-    if len(s) < need:
-        return collecting(len(s), hint)
-    cut = s[feature].median()
-    lo, hi = s[s[feature] < cut], s[s[feature] >= cut]
-    c = compare(lo["systolic"], hi["systolic"])
-    if not c:
-        return collecting(len(s), hint)
-    conf = confidence(c["p"], c["n1"] + c["n2"])
-    if conf == "unclear":
-        head = f"No clear link between {what} and blood pressure yet."
+    middle_text = describe_value(middle)
+    low_text = capitalize_first(low_label.format(middle_text))
+    high_text = capitalize_first(high_label.format(middle_text))
+    confidence = confidence_label(result["p"], result["n_a"] + result["n_b"])
+    if confidence == "unclear":
+        headline = "No clear link between {} and blood pressure yet.".format(what)
+        tone = "neutral"
     else:
-        word = "higher" if c["diff"] > 0 else "lower"
-        head = head_tpl.format(cut=fmt(cut), diff=f"{abs(c['diff']):.0f}", word=word)
-    return Result(
-        have=len(s), confidence=conf, tone="watch" if conf != "unclear" else "neutral", headline=head,
-        detail=(f"Split at your middle value ({fmt(cut)}). {_cap(low_label.format(fmt(cut)))}: "
-                f"{c['m1']:.0f} ({c['n1']} sittings). {_cap(high_label.format(fmt(cut)))}: {c['m2']:.0f} "
-                f"({c['n2']}). Likely range of the difference: {signed(c['lo'])} to {signed(c['hi'])} mmHg. "
-                f"{CONFIDENCE_TEXT[conf]}. This shows things that happen together, not proof that one causes the other."),
-        chart=_compare_chart([(_cap(low_label.format(fmt(cut))), lo["systolic"]),
-                              (_cap(high_label.format(fmt(cut))), hi["systolic"])], c),
-    )
+        word = "higher" if result["diff"] > 0 else "lower"
+        headline = headline_template.format(cut=middle_text, diff="{:.0f}".format(abs(result["diff"])), word=word)
+        tone = "watch"
+    detail = ("Split at your middle value ({}). {}: {:.0f} ({} sittings). {}: {:.0f} ({}). Likely range of the "
+              "difference: {} to {} mmHg. {}. This shows things that happen together, not proof that one causes "
+              "the other.").format(middle_text, low_text, result["mean_a"], result["n_a"], high_text,
+                                   result["mean_b"], result["n_b"], with_sign(result["low"]),
+                                   with_sign(result["high"]), CONFIDENCE_TEXT[confidence])
+    chart = comparison_chart([(low_text, lower_half["systolic"]), (high_text, upper_half["systolic"])], result)
+    return finding(have=len(sittings), confidence=confidence, tone=tone, headline=headline, detail=detail, chart=chart)
 
 
-@insight("sleep_vs_bp", "Sleep and blood pressure",
-         "Is your blood pressure higher after a short night?", "links", need=30, unit="sittings")
-def sleep_vs_bp(ctx: Context) -> Result:
-    return _split_compare(ctx, "sleep_min", 30, hm, "nights under {}", "nights of {} or more",
-                          "sleep", "Needs readings on days the Watch recorded the night before. Wear it to bed.",
-                          "After nights under {cut} of sleep, your top number averaged {diff} mmHg {word}.")
+def describe_steps(value):
+    return "{:,.0f} steps".format(round(value, -2))
 
 
-@insight("steps_vs_bp", "Yesterday's activity and blood pressure",
-         "Is your blood pressure lower the day after you walk more?", "links", need=30, unit="sittings")
-def steps_vs_bp(ctx: Context) -> Result:
-    return _split_compare(ctx, "steps_prev", 30, lambda v: f"{round(v, -2):,.0f} steps",
-                          "after days under {}", "after days of {} or more", "yesterday's steps",
-                          "Needs readings with step data from the day before.",
-                          "The day after walking under {cut}, your top number averaged {diff} mmHg {word}.")
+def describe_ms(value):
+    return "{:.0f} ms".format(value)
 
 
-@insight("hrv_vs_bp", "Stress signal (HRV) and blood pressure",
-         "On days your heart-rate variability is low, is blood pressure higher?", "links", need=30, unit="sittings")
-def hrv_vs_bp(ctx: Context) -> Result:
-    return _split_compare(ctx, "hrv", 30, lambda v: f"{v:.0f} ms", "days with HRV under {}",
-                          "days with HRV {} or more", "HRV",
-                          "HRV is measured by the Watch mostly overnight; needs readings on those days.",
-                          "On days your HRV was under {cut}, your top number averaged {diff} mmHg {word}.")
+def sleep_vs_bp(data):
+    return split_in_half_and_compare(
+        data, "sleep_min", hours_and_minutes, "nights under {}", "nights of {} or more", "sleep",
+        "Needs readings on days the Watch recorded the night before. Wear it to bed.",
+        "After nights under {cut} of sleep, your top number averaged {diff} mmHg {word}.")
 
 
-@insight("weekly_lag", "Active weeks, later blood pressure",
-         "Do more active weeks show up as lower blood pressure a week later?", "links", need=12, unit="weeks",
-         advanced=True)
-def weekly_lag(ctx: Context) -> Result:
-    if not len(ctx.sessions) or "steps" not in ctx.daily:
-        return collecting(0, "Needs about 3 months with a few readings every week.")
-    steps_w = ctx.daily["steps"].resample("W").mean()
-    bp_w = ctx.sessions.set_index("ts")["systolic"].resample("W").mean()
-    df = pd.DataFrame({"steps": steps_w, "bp_next": bp_w.shift(-1)}).dropna()
-    if len(df) < 12:
-        return collecting(len(df), "Needs 12 weeks that have both step data and readings the following week.")
-    r = spearman(df["steps"], df["bp_next"])
-    conf = confidence(r["p"], r["n"])
-    if conf == "unclear":
-        head = "No clear delayed effect of active weeks yet."
+def steps_vs_bp(data):
+    return split_in_half_and_compare(
+        data, "steps_prev", describe_steps, "after days under {}", "after days of {} or more",
+        "yesterday's steps", "Needs readings with step data from the day before.",
+        "The day after walking under {cut}, your top number averaged {diff} mmHg {word}.")
+
+
+def hrv_vs_bp(data):
+    return split_in_half_and_compare(
+        data, "hrv", describe_ms, "days with HRV under {}", "days with HRV {} or more", "HRV",
+        "HRV is measured by the Watch mostly overnight; needs readings on those days.",
+        "On days your HRV was under {cut}, your top number averaged {diff} mmHg {word}.")
+
+
+def active_weeks_then_bp(data):
+    """Exercise lowers blood pressure over weeks, so compare each week's steps with the NEXT week's BP."""
+    sittings = data["sittings"]
+    daily = data["daily"]
+    if len(sittings) == 0 or "steps" not in daily:
+        return not_enough_data(0, "Needs about 3 months with a few readings every week.")
+    steps_per_week = daily["steps"].resample("W").mean()
+    bp_per_week = sittings.set_index("ts")["systolic"].resample("W").mean()
+    bp_next_week = bp_per_week.shift(-1)
+    weeks = steps_per_week.to_frame("steps").join(bp_next_week.rename("bp_next"), how="inner").dropna()
+    if len(weeks) < 12:
+        return not_enough_data(len(weeks), "Needs 12 weeks that have both step data and readings the following week.")
+    result = rank_correlation(weeks["steps"], weeks["bp_next"])
+    confidence = confidence_label(result["p"], result["n"])
+    if confidence == "unclear":
+        headline = "No clear delayed effect of active weeks yet."
+        tone = "neutral"
     else:
-        head = (f"More active weeks tend to be followed by {'lower' if r['rho'] < 0 else 'higher'} blood pressure "
-                "the next week.")
-    return Result(have=len(df), confidence=conf, tone="good" if conf != "unclear" and r["rho"] < 0 else "neutral",
-                  headline=head,
-                  detail=(f"Weekly average steps vs next week's average top number across {r['n']} weeks "
-                          f"(rank correlation {r['rho']:+.2f}). {CONFIDENCE_TEXT[conf]}. Exercise usually lowers blood "
-                          "pressure over weeks, not overnight, which is why this looks a week ahead."))
+        word = "lower" if result["rho"] < 0 else "higher"
+        headline = "More active weeks tend to be followed by {} blood pressure the next week.".format(word)
+        tone = "good" if result["rho"] < 0 else "neutral"
+    detail = ("Weekly average steps vs next week's average top number across {} weeks (rank correlation {:+.2f}). "
+              "{}. Exercise usually lowers blood pressure over weeks, not overnight, which is why this looks a week "
+              "ahead.").format(result["n"], result["rho"], CONFIDENCE_TEXT[confidence])
+    return finding(have=len(weeks), confidence=confidence, tone=tone, headline=headline, detail=detail)
 
 
-DISCOVERY = {
-    "sleep_min": "Sleep last night", "deep_min": "Deep sleep last night", "rem_min": "REM sleep last night",
-    "awake_min": "Time awake last night", "hrv": "HRV that day", "resting_hr": "Resting heart rate that day",
-    "wrist_temp": "Wrist temperature last night", "resp_rate": "Breathing rate last night",
-    "steps_prev": "Steps the day before", "exercise_min_prev": "Exercise minutes the day before",
-    "active_kcal_prev": "Active calories the day before", "stand_hours_prev": "Stand hours the day before",
+# Everything the pattern scan looks at:  column name -> how to describe it
+SCAN = {
+    "sleep_min": "Sleep last night",
+    "deep_min": "Deep sleep last night",
+    "rem_min": "REM sleep last night",
+    "awake_min": "Time awake last night",
+    "hrv": "HRV that day",
+    "resting_hr": "Resting heart rate that day",
+    "wrist_temp": "Wrist temperature last night",
+    "resp_rate": "Breathing rate last night",
+    "steps_prev": "Steps the day before",
+    "exercise_min_prev": "Exercise minutes the day before",
+    "active_kcal_prev": "Active calories the day before",
+    "stand_hours_prev": "Stand hours the day before",
 }
 
 
-@insight("discovery", "Pattern scan",
-         "Across everything the Watch records, what lines up most with your blood pressure?", "links",
-         need=60, unit="sittings", advanced=True)
-def discovery(ctx: Context) -> Result:
-    s = ctx.sessions
-    if len(s) < 60:
-        return collecting(len(s), "Scans every metric at once, so it needs more data to avoid false alarms.")
-    rows = []
-    for col, label in DISCOVERY.items():
-        if col in s:
-            r = spearman(s[col], s["systolic"])
-            if r:
-                rows.append({"label": label, **r})
-    if not rows:
-        return collecting(len(s), "Not enough overlapping Watch data yet.")
-    for row, q in zip(rows, bh_adjust([r["p"] for r in rows])):
-        row["q"] = q
-    rows.sort(key=lambda r: r["q"])
-    hits = [r for r in rows if r["q"] < 0.1]
-    if hits:
-        names = ", ".join(f"{h['label'].lower()} ({'higher' if h['rho'] > 0 else 'lower'} with higher BP)"
-                          for h in hits[:3])
-        head = f"Strongest links: {names}."
+def pattern_scan(data):
+    sittings = data["sittings"]
+    if len(sittings) < 60:
+        return not_enough_data(len(sittings), "Scans every metric at once, so it needs more data to avoid false alarms.")
+
+    results = []
+    for column, label in SCAN.items():
+        if column not in sittings:
+            continue
+        result = rank_correlation(sittings[column], sittings["systolic"])
+        if result is not None:
+            result["label"] = label
+            results.append(result)
+    if not results:
+        return not_enough_data(len(sittings), "Not enough overlapping Watch data yet.")
+
+    p_values = []
+    for result in results:
+        p_values.append(result["p"])
+    adjusted = adjust_for_many_tests(p_values)
+    for result, q in zip(results, adjusted):
+        result["q"] = q
+
+    strong = []
+    for result in sorted(results, key=adjusted_p_value):
+        if result["q"] < 0.1:
+            strong.append(result)
+    if strong:
+        descriptions = []
+        for result in strong[:3]:
+            direction = "higher" if result["rho"] > 0 else "lower"
+            descriptions.append("{} ({} with higher BP)".format(result["label"].lower(), direction))
+        headline = "Strongest links: " + ", ".join(descriptions) + "."
+        confidence = "likely"
     else:
-        head = "Nothing stands out once we account for testing many things at once."
-    items = sorted(rows, key=lambda r: -abs(r["rho"]))[:8]
-    return Result(
-        have=len(s), confidence="likely" if hits else "unclear", headline=head,
-        detail=(f"Tested {len(rows)} metrics against your top number, using a false-discovery correction so random "
-                "noise doesn't look like a finding. Bars show the rank correlation: right means the metric is higher "
-                "when blood pressure is higher. Treat these as leads to discuss, not conclusions."),
-        chart={"kind": "correlations", "items": [{"label": r["label"], "value": round(r["rho"], 2),
-                                                  "significant": r["q"] < 0.1, "n": r["n"]} for r in items]},
-    )
+        headline = "Nothing stands out once we account for testing many things at once."
+        confidence = "unclear"
+
+    bars = []
+    for result in sorted(results, key=strength, reverse=True)[:8]:
+        bars.append({"label": result["label"], "value": round(result["rho"], 2),
+                     "significant": result["q"] < 0.1, "n": result["n"]})
+    detail = ("Tested {} metrics against your top number, using a false-discovery correction so random noise "
+              "doesn't look like a finding. Bars show the rank correlation: right means the metric is higher when "
+              "blood pressure is higher. Treat these as leads to discuss, not conclusions.").format(len(results))
+    return finding(have=len(sittings), confidence=confidence, headline=headline, detail=detail,
+                   chart={"kind": "correlations", "items": bars})
+
+
+def adjusted_p_value(result):
+    return result["q"]
+
+
+def strength(result):
+    return abs(result["rho"])

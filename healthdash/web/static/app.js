@@ -294,85 +294,76 @@
   }
 
   // ---- doctor report ----------------------------------------------------------------------
+  // The report's content is decided in report.py (same numbers, same order as the PDF).
+  // This just draws its sections: "table", "chart" or "list".
   function report(root, p, opts) {
+    const R = p.report;
     const bar = el("div", "report-bar no-print", null, root);
     const back = el("a", "btn", "← Back to dashboard", bar);
     back.href = "#";
-    const pr = el("button", "btn primary", "Print or save as PDF", bar);
-    pr.type = "button";
-    pr.onclick = () => window.print();
+    const pdf = el("a", "btn primary", "Download PDF", bar);
+    const fileName = "health-report-" + (R.name || "report").toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".pdf";
+    if (opts.mode === "local") {
+      pdf.href = `/p/${p.person.id}/report.pdf`;
+      pdf.target = "_blank";
+      pdf.rel = "noopener";
+    } else if (p.report_pdf) {
+      // Published site: the PDF came inside the locked data; turn it back into a file.
+      const bytes = Uint8Array.from(atob(p.report_pdf), (c) => c.charCodeAt(0));
+      pdf.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      pdf.download = fileName;
+    } else pdf.remove();
 
     const paper = el("article", "paper", null, root);
-    const R = p.report;
     const hd = el("header", "paper-head", null, paper);
-    el("h1", null, `Health summary: ${p.person.name}`, hd);
-    const who = [];
-    if (p.person.birth_year) who.push(`Born ${p.person.birth_year} (age ${new Date(parseDay(p.asof)).getFullYear() - p.person.birth_year})`);
-    if (p.person.sex) who.push(p.person.sex[0].toUpperCase() + p.person.sex.slice(1));
-    who.push(`Data through ${longDate(p.asof)}`);
-    el("p", "paper-meta", who.join(" · "), hd);
-    const meds = (p.person.medications || []).map((m) => m.name + (m.time ? ` (usually ${m.time})` : ""));
-    el("p", "paper-meta", "Medications: " + (meds.length ? meds.join(", ") : "none listed"), hd);
+    el("h1", null, R.title, hd);
+    el("p", "paper-meta", `${R.details} · Medications: ${R.medications}`, hd);
+    el("p", "paper-meta", R.period, hd);
 
-    section(paper, "Home blood pressure");
-    if (!R.bp30 && !R.bp90) el("p", null, "No home blood pressure readings yet.", paper);
-    else {
-      const t = table(paper, ["", "Average", "Top range", "Bottom range", "Sittings (readings)", "Morning avg", "Evening avg", "Category"]);
-      [["Last 30 days", R.bp30], ["Last 90 days", R.bp90]].forEach(([label, w]) => {
-        if (!w) return;
-        row(t, [label, `${w.sys}/${w.dia}`, `${w.sys_min}–${w.sys_max}`, `${w.dia_min}–${w.dia_max}`, `${w.n} (${w.readings})`, w.morning || "–", w.evening || "–", w.category]);
-      });
-      el("p", "paper-note", "Sittings group readings taken within 10 minutes of each other. Morning is before noon, evening after 5 pm. Categories follow American Heart Association cut-offs (high starts at 130/80).", paper);
-      const host = el("div", "paper-chart", null, paper);
-      const end = parseDay(p.asof), start = end - 89 * DAY;
-      const bp = p.bp_sessions.map((s) => ({ t: parseTs(s.ts), ...s })).filter((s) => s.t >= start);
-      requestAnimationFrame(() => C.line(host, {
-        domain: [start, end], height: 200, label: "Blood pressure, last 90 days",
-        legend: [{ name: "Top (systolic)", color: varOf("--series-1", paper), kind: "dot" }, { name: "Bottom (diastolic)", color: varOf("--series-2", paper), kind: "dot" }],
-        series: [{ name: "Top", color: varOf("--series-1", paper), points: bp.map((s) => [s.t, s.sys]), line: false, dots: true },
-                 { name: "Bottom", color: varOf("--series-2", paper), points: bp.map((s) => [s.t, s.dia]), line: false, dots: true }],
-        refs: [{ y: 130, label: "130" }, { y: 80, label: "80" }], fmt: (v) => v + " mmHg",
-      }));
-    }
-
-    section(paper, "Other measurements (30-day averages unless noted)");
-    const vt = table(paper, ["Measure", "Value"]);
-    R.vitals.forEach((v) => row(vt, [v.label, `${v.value}${v.unit ? " " + v.unit : ""}`]));
-    if (!R.vitals.length) row(vt, ["No Watch data yet", ""]);
-
-    section(paper, "Patterns worth discussing");
-    if (R.notable.length) {
-      const ul = el("ul", "paper-list", null, paper);
-      R.notable.forEach((n) => {
-        const li = el("li", null, null, ul);
-        el("strong", null, n.title + ": ", li);
-        li.appendChild(document.createTextNode(n.headline + (n.confidence === "likely" ? " (likely, not yet certain)" : "")));
-      });
-    } else el("p", null, "No clear patterns yet; more readings will sharpen this.", paper);
-
-    section(paper, "Blood pressure log, last 30 days");
-    if (R.readings.length) {
-      const lt = table(paper, ["When", "Reading", "Pulse", "Notes"]);
-      R.readings.forEach((r) => row(lt, [r.ts, `${r.sys}/${r.dia}`, r.pulse ?? "–", [...r.tags.map(tagLabel), r.note].filter(Boolean).join("; ")]));
-    } else el("p", null, "No readings in the last 30 days.", paper);
-
-    el("p", "paper-foot", `Prepared ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })} from Apple Watch and home blood pressure monitor data. Summaries only; not a diagnosis.`, paper);
+    let pair = null;
+    R.sections.forEach((s) => {
+      let parent = paper;
+      if (s.side_by_side) {
+        if (!pair) pair = el("div", "paper-pair", null, paper);
+        parent = el("div", null, null, pair);
+      } else pair = null;
+      el("h2", s.new_page ? "page-break" : null, s.title, parent);
+      if (s.kind === "table") reportTable(parent, s.table);
+      else if (s.kind === "chart") reportChart(parent, s.chart, paper);
+      else if (s.kind === "list") {
+        const ul = el("ul", "paper-list", null, parent);
+        s.items.forEach((item) => el("li", null, item, ul));
+      }
+      if (s.note) el("p", "paper-note", s.note, parent);
+    });
+    el("p", "paper-foot", R.footer, paper);
   }
 
-  const TAGS = { meds: "took meds", coffee: "coffee", alcohol: "alcohol last night", stress: "stressed", exercise: "just exercised", poor_sleep: "slept badly", salty: "salty meal", unwell: "unwell" };
-  const tagLabel = (t) => TAGS[t] || t;
-  function section(parent, title) { el("h2", null, title, parent); }
-  function table(parent, headers) {
+  function reportTable(parent, t) {
     const wrap = el("div", "table-wrap", null, parent);
-    const t = el("table", null, null, wrap);
-    const tr = el("tr", null, null, el("thead", null, null, t));
-    headers.forEach((h) => el("th", null, h, tr));
-    el("tbody", null, null, t);
-    return t;
+    const table = el("table", null, null, wrap);
+    const tr = el("tr", null, null, el("thead", null, null, table));
+    t.columns.forEach((h) => el("th", null, h, tr));
+    const body = el("tbody", null, null, table);
+    t.rows.forEach((r) => {
+      const row = el("tr", null, null, body);
+      r.forEach((c) => el("td", null, String(c), row));
+    });
   }
-  function row(t, cells) {
-    const tr = el("tr", null, null, t.tBodies[0]);
-    cells.forEach((c) => el("td", null, c === null || c === undefined ? "" : String(c), tr));
+
+  function reportChart(parent, ch, paper) {
+    const host = el("div", "paper-chart", null, parent);
+    const start = parseDay(ch.start);
+    const at = (pt) => start + pt.day * DAY;
+    const sys = varOf("--series-1", paper), dia = varOf("--series-2", paper);
+    requestAnimationFrame(() => C.line(host, {
+      domain: [start, start + (ch.days - 1) * DAY], yMin: ch.y_min, yMax: ch.y_max, height: 200,
+      label: "Blood pressure, last 90 days",
+      legend: [{ name: "Top (systolic)", color: sys, kind: "dot" }, { name: "Bottom (diastolic)", color: dia, kind: "dot" }],
+      series: [{ name: "Top", color: sys, points: ch.points.map((pt) => [at(pt), pt.sys]), line: false, dots: true },
+               { name: "Bottom", color: dia, points: ch.points.map((pt) => [at(pt), pt.dia]), line: false, dots: true }],
+      refs: ch.lines.map((y) => ({ y, label: String(y) })), fmt: (v) => v + " mmHg",
+    }));
   }
 
   window.HealthApp = { mount };

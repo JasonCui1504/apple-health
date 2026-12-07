@@ -282,6 +282,8 @@ pre { background: var(--canvas); border: 1px solid var(--line); border-radius: 1
 .paper .tip-row strong { color: #111; }
 .paper-list { padding-left: 18px; margin: 0; }
 .paper-list li { margin-bottom: 6px; font-size: 14px; }
+.paper-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+@media (max-width: 640px) { .paper-pair { grid-template-columns: 1fr; } }
 .paper-foot { margin-top: 30px; color: #777; font-size: 12px; border-top: 1px solid #eee; padding-top: 10px; }
 
 @media print {
@@ -292,6 +294,7 @@ pre { background: var(--canvas); border: 1px solid var(--line); border-radius: 1
   .paper table { font-size: 11px; }
   .paper td, .paper th { padding: 5px 6px; }
   .paper h2 { break-after: avoid; }
+  .paper h2.page-break { break-before: page; }
   tr { break-inside: avoid; }
 }
 

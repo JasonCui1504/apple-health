@@ -15,7 +15,9 @@ A private, local-first dashboard that combines **Apple Watch / Apple Health** da
 | ![Trends](docs/screenshots/trends.png) | ![Insights](docs/screenshots/insights.png) |
 | Trends, 30 days to all time | Insights with likely ranges |
 | ![Unlocking](docs/screenshots/unlocking.png) | ![Doctor report](docs/screenshots/report.png) |
-| A new person: analyses unlock as data arrives | Printable doctor report |
+| A new person: analyses unlock as data arrives | Doctor report on screen |
+| ![Doctor report PDF](docs/screenshots/report-pdf.png) | |
+| Doctor report PDF, page 1 (always the same layout) | |
 | ![Data](docs/screenshots/data.png) | ![People](docs/screenshots/people.png) |
 | Upload, manual entry with tags, BP log | One dashboard per person |
 | ![Unlock](docs/screenshots/unlock.png) | ![Phone](docs/screenshots/phone.png) |
@@ -81,11 +83,24 @@ Statistics are deliberately conservative: readings within 10 minutes are average
 given as differences in real units with a likely range, and labeled *Clear pattern*, *Likely pattern* or *No clear
 pattern yet*. It describes patterns, not causes, and isn't medical advice.
 
-**Doctor report:** *Doctor report → Print or save as PDF.* It includes 30/90-day BP summaries, morning vs evening,
-other vitals, notable patterns and the full 30-day reading log.
+**Doctor report:** *Doctor report → Download PDF* (works on the published site too). The PDF is built on the Mac
+by `healthdash/report.py`, and the same data always gives a byte-for-byte identical file. The layout is fixed:
 
-Adding analyses later is one function: see [docs/ADDING_INSIGHTS.md](docs/ADDING_INSIGHTS.md). Every HealthKit type
-is stored, including ones not analyzed yet, so new analyses work on old imports.
+| Page | Section | What's in it |
+|---|---|---|
+| 1 | 1. Home blood pressure | The same 8 rows every time, last 30 vs last 90 days: average, morning, evening, highest, lowest, number of sittings, sittings at or above 130/80, AHA category |
+| 1 | 2. Blood pressure, last 90 days | Dot chart on a fixed 60–180 mmHg scale, guide lines at 130 and 80 |
+| 1 | 3. Heart and fitness | Resting HR, HRV, walking HR, VO₂ max, blood oxygen, breathing rate |
+| 1 | 4. Sleep and activity | Sleep, deep sleep, bedtime, steps, exercise per week, weight |
+| 2 | 5. Patterns to discuss | Up to 5 findings rated *clear* or *likely* (blood pressure, links, heart) |
+| 2+ | 6. Blood pressure log | Every reading from the last 30 days, with pulse and notes |
+
+Anything missing shows "–" instead of moving things around.
+
+**Editing the code:** the Python is written in a plain style (functions, lists and dictionaries; no classes) with
+comments in everyday English. Start with [docs/CODE_GUIDE.md](docs/CODE_GUIDE.md). To add an analysis, see
+[docs/ADDING_INSIGHTS.md](docs/ADDING_INSIGHTS.md). Every HealthKit type is stored, including ones not analyzed
+yet, so new analyses work on old imports.
 
 ## Publishing to health.jascui.com
 
@@ -123,16 +138,21 @@ For a login in front of it as well, put the site behind Cloudflare Access (needs
 
 ```
 healthdash/
-  ingest/apple_export.py   streaming export.zip parser (lxml iterparse, batched, de-duplicated)
-  ingest/apple_types.py    HealthKit type → name/unit mapping
-  ingest/bp.py             manual entry, CSV import, BP de-duplication, tags
-  metrics.py               daily rollup (phone/watch step de-dup, sleep nights)
-  analysis.py              sittings, features, statistics helpers
-  insights/                one file per area; @insight registry
-  payload.py               the JSON the dashboard renders (shared by local + published)
-  publish.py               encrypted static site builder
-  importer.py              import jobs + inbox folder watcher
-  web/                     FastAPI app, templates, dependency-free SVG charts
-  synth.py                 synthetic export generator (demo + tests)
-tests/                     pytest suite (`make test`)
+  db.py                    the database: tables, and helpers to read/write them
+  ingest/apple_export.py   reads export.zip from the Health app (fast, skips duplicates)
+  ingest/apple_types.py    Apple's names and units -> our short names, US units
+  ingest/blood_pressure.py typed-in readings, CSV import, tags
+  importer.py              one entry point for any file; background imports; inbox folders
+  metrics.py               the daily summary (no double-counted steps, sleep nights)
+  analysis.py              loads one person's data; sittings; statistics helpers
+  insights/                the analyses, one file per area; the list is in insights/__init__.py
+  report.py                the doctor report: what goes in it, and drawing the PDF
+  payload.py               everything one dashboard shows, as one dictionary
+  publish.py               builds the encrypted website
+  web/app.py               the local dashboard (one function per page)
+  web/templates, static    page layouts, styling, charts
+  cli.py                   `healthdash serve / import / publish / demo`
+  synth.py                 makes realistic fake data (demo + tests)
+tests/                     automatic checks (`make test`)
+docs/CODE_GUIDE.md         a plain-English tour of the code
 ```

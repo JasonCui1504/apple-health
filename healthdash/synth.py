@@ -54,8 +54,9 @@ def generate(path: Path, days: int = 180, end: date | None = None, seed: int = 7
     out = io.StringIO()
     out.write(HEADER)
     out.write(f' <ExportDate value="{_fmt(datetime.combine(end, datetime.min.time()) + timedelta(hours=20))}"/>\n')
-    out.write(' <Me HKCharacteristicTypeIdentifierDateOfBirth="1961-04-12" '
-              'HKCharacteristicTypeIdentifierBiologicalSex="HKBiologicalSexMale" '
+    birthday, sex = ("1963-09-02", "Female") if owner == "Mom" else ("1961-04-12", "Male")
+    out.write(f' <Me HKCharacteristicTypeIdentifierDateOfBirth="{birthday}" '
+              f'HKCharacteristicTypeIdentifierBiologicalSex="HKBiologicalSex{sex}" '
               'HKCharacteristicTypeIdentifierBloodType="HKBloodTypeNotSet" '
               'HKCharacteristicTypeIdentifierFitzpatrickSkinType="HKFitzpatrickSkinTypeNotSet" '
               'HKCharacteristicTypeIdentifierCardioFitnessMedicationsUse="None"/>\n')
