@@ -11,7 +11,6 @@
 <body>
   <header class="site-header">
     <div class="inner">
-      <a class="brand" href="/"><span class="dot"></span>jascui <span class="slash">/</span> health</a>
       {% if person %}
       <nav class="nav" aria-label="Person">
         <a href="/p/{{ person.id }}#" data-view="dashboard" class="{{ 'on' if active == 'dashboard' }}">Dashboard</a>

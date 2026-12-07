@@ -65,10 +65,6 @@ p { margin: 0; }
   border-bottom: 1px solid var(--line);
 }
 .site-header .inner { max-width: 1180px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; gap: 24px; }
-.brand { display: flex; align-items: center; gap: 10px; color: var(--prose); font-weight: 600; font-size: 15px; }
-.brand:hover { text-decoration: none; }
-.brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent-bright); box-shadow: 0 0 12px color-mix(in srgb, var(--accent-bright) 60%, transparent); }
-.brand .slash { color: var(--faint); font-weight: 400; }
 .nav { display: flex; gap: 4px; flex-wrap: wrap; }
 .nav a { color: var(--subtle); padding: 6px 12px; border-radius: 999px; font-size: 14px; }
 .nav a:hover { background: var(--lift); text-decoration: none; color: var(--prose); }
