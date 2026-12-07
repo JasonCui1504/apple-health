@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}{{ person.name }}{% endblock %}
+{% block main %}
+<div id="app"></div>
+<script type="application/json" id="payload">{{ payload_json|safe }}</script>
+{% endblock %}

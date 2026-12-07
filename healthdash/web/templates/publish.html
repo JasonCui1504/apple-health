@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Publish{% endblock %}
+{% block main %}
+<section class="page-head"><div><h1>Publish to the website</h1>
+  <p class="meta">Builds a read-only, encrypted copy of each dashboard for {{ settings.site_url or 'health.jascui.com' }}. Raw data never leaves this Mac.</p></div></section>
+{% if done and log %}
+<div class="flash {{ 'ok' if not log.deploy or log.deploy.ok else 'err' }}" role="status">
+  <span class="icon">{{ '●' if not log.deploy or log.deploy.ok else '▲' }}</span>
+  Built at {{ log.at }}: {{ log.published|length }} dashboard{{ '' if log.published|length == 1 else 's' }} ({{ log.published|join(', ') or 'none' }}).
+  {% if log.deploy %}{{ 'Deployed.' if log.deploy.ok else 'Deploy failed, see output below.' }}{% else %}Not deployed (no deploy command set).{% endif %}
+</div>
+{% endif %}
+<div class="two-col">
+  <section class="panel">
+    <h2>Who gets published</h2>
+    <p class="hint">Only people with a passphrase are published. Each sees only their own dashboard.</p>
+    <table><tbody>
+      {% for s in status %}
+      <tr><td>{{ s.name }}</td><td>{% if s.problem %}<span class="muted">▲ {{ s.problem }}</span> <a href="/p/{{ s.id }}/profile">Set one</a>{% else %}<span style="color:var(--good-text)">● Ready</span>{% endif %}</td></tr>
+      {% endfor %}
+    </tbody></table>
+    <form method="post" action="/publish" style="margin-top:18px; display:flex; gap:10px; flex-wrap:wrap">
+      <button class="btn primary" type="submit" name="deploy" value="1">Build{{ ' and deploy' if settings.deploy_command }}</button>
+    </form>
+    <p class="hint" style="margin-top:12px">Output folder: <code>{{ site_dir }}</code></p>
+  </section>
+  <section class="panel">
+    <h2>Settings</h2>
+    <form method="post" action="/publish/settings">
+      <div class="field"><label for="site_url">Site address</label><input type="text" id="site_url" name="site_url" value="{{ settings.site_url }}" placeholder="https://health.jascui.com"></div>
+      <div class="field"><label for="deploy_command">Deploy command (run inside the output folder)</label><input type="text" id="deploy_command" name="deploy_command" value="{{ settings.deploy_command }}" placeholder="vercel deploy --prod --yes"></div>
+      <label class="check" style="margin-bottom:14px"><input type="checkbox" name="auto_publish" value="1" {{ 'checked' if settings.auto_publish }}> Rebuild and deploy automatically after every import</label>
+      <div><button class="btn" type="submit">Save settings</button></div>
+    </form>
+  </section>
+</div>
+{% if log and log.deploy %}<section class="panel" style="margin-top:18px"><h2>Deploy output</h2><pre>{{ log.deploy.output }}</pre></section>{% endif %}
+{% endblock %}

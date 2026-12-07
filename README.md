@@ -1,1 +1,138 @@
-# apple-health
+# HealthDash · health.jascui.com
+
+A private, local-first dashboard that combines **Apple Watch / Apple Health** data with **home blood pressure readings**
+(iHealth or typed in by hand), and turns them into plain-English insights. It supports a dashboard per person
+(Dad, Mom, ...) and a printable doctor report.
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+*Screenshots use synthetic demo data; nothing in this repo is real health data.*
+
+<details><summary>More screenshots</summary>
+
+| | |
+|---|---|
+| ![Trends](docs/screenshots/trends.png) | ![Insights](docs/screenshots/insights.png) |
+| Trends, 30 days to all time | Insights with likely ranges |
+| ![Unlocking](docs/screenshots/unlocking.png) | ![Doctor report](docs/screenshots/report.png) |
+| A new person: analyses unlock as data arrives | Printable doctor report |
+| ![Data](docs/screenshots/data.png) | ![People](docs/screenshots/people.png) |
+| Upload, manual entry with tags, BP log | One dashboard per person |
+| ![Unlock](docs/screenshots/unlock.png) | ![Phone](docs/screenshots/phone.png) |
+| Published site: passphrase screen | Published site on a phone |
+
+</details>
+
+## How it works
+
+```
+Dad's iPhone ──export.zip──► shared iCloud folder ──► your Mac (parse, store, analyze)
+                                                         │
+                                                         ├─► local dashboard  http://127.0.0.1:8765  (full control)
+                                                         └─► encrypted static site ──► health.jascui.com (read-only)
+```
+
+* **Everything is computed on your Mac.** Data lives in `~/HealthDash/health.duckdb`, outside this repo.
+* **Nothing on your Mac is reachable from the internet.** The local app listens on `127.0.0.1` only. Your Mac only makes
+  outgoing connections (iCloud sync, deploying the site).
+* **The website only holds ciphertext.** Each person's dashboard is encrypted with *their* passphrase
+  (AES-256-GCM, PBKDF2 600k) before it leaves the Mac, and decrypted in their browser. Raw data is never uploaded.
+
+## Quick start (Mac)
+
+```bash
+make setup        # one time: creates .venv and installs dependencies (Python 3.11+)
+make demo-run     # optional: explore with synthetic Dad + Mom data
+make run          # the real thing, using ~/HealthDash
+```
+
+Then in the browser: **Add a person → Data → upload `export.zip`.**
+
+### Getting the data in
+
+| Source | How |
+|---|---|
+| **Apple Health** | iPhone → Health app → profile picture (top right) → **Export All Health Data** → share the zip. Upload it on the *Data* page, or save it into the person's inbox folder. Re-uploading a newer export is fine: everything already imported is skipped. |
+| **iHealth blood pressure** | Easiest: in the iHealth app allow it to write to Apple Health, then readings arrive with the export. Or import iHealth's CSV export on the *Data* page (column names are detected automatically). |
+| **By hand** | *Data → Add a blood pressure reading*, with optional tags (coffee, stress, took meds...). Tags feed the "Your notes" analysis. |
+
+**Hands-off option:** create a shared iCloud Drive folder per person (e.g. `Health Inbox/Dad`), share it with
+Dad only, and set it as his *Automatic import folder* in *Profile*. When he saves an export there, it's imported
+within a minute (while the app is running; `make launchagent` starts it at login).
+
+## What it shows
+
+**At a glance:** blood pressure (30-day average + AHA category), resting heart rate, HRV, sleep, steps and weekly exercise,
+each compared with the person's own usual.
+
+**Trends:** blood pressure sittings with running averages and the 130/80 lines, resting HR, HRV, sleep stages and
+steps over 30 days, 90 days, 1 year or all time.
+
+**Insights** (18 to start). Each one waits until there's enough data and shows its progress ("12 of 30 sittings") until then:
+
+| Area | Insights |
+|---|---|
+| Blood pressure | Where it stands · Morning vs evening · Long-term direction · Medication timing · Your tags (coffee, stress...) |
+| What moves your BP | Sleep vs BP · Yesterday's steps vs BP · HRV vs BP · Active weeks → next week's BP · Pattern scan across every metric (false-discovery corrected) |
+| Heart & fitness | Resting HR trend · HRV trend · Recovery watch (vs your own normal) · VO₂ max trend |
+| Sleep & activity | Sleep schedule · Exercise vs deep sleep · Activity this month · Weekdays vs weekends |
+
+Statistics are deliberately conservative: readings within 10 minutes are averaged into one *sitting*, results are
+given as differences in real units with a likely range, and labeled *Clear pattern*, *Likely pattern* or *No clear
+pattern yet*. It describes patterns, not causes, and isn't medical advice.
+
+**Doctor report:** *Doctor report → Print or save as PDF.* It includes 30/90-day BP summaries, morning vs evening,
+other vitals, notable patterns and the full 30-day reading log.
+
+Adding analyses later is one function: see [docs/ADDING_INSIGHTS.md](docs/ADDING_INSIGHTS.md). Every HealthKit type
+is stored, including ones not analyzed yet, so new analyses work on old imports.
+
+## Publishing to health.jascui.com
+
+1. In each person's *Profile*, set a **passphrase** (the suggested 6-word one is good). Give it to them in person
+   or by text, never in the same message as the link. People without a passphrase are not published.
+2. *Publish → Build.* The encrypted site is written to `~/HealthDash/site` (an `index.html`, static JS/CSS and one
+   encrypted blob per person with a random file name).
+3. Deploy that folder as its own Vercel project (separate from the personal_website project):
+   ```bash
+   npm i -g vercel
+   cd ~/HealthDash/site && vercel link     # once: create project "health-jascui"
+   vercel deploy --prod --yes
+   ```
+   In Vercel → project → Domains, add `health.jascui.com` (Vercel shows the DNS record to add if needed).
+4. Optional: in *Publish → Settings*, set the deploy command to `vercel deploy --prod --yes` and tick
+   *Rebuild and deploy automatically after every import*.
+
+The site sends `noindex`, `no-store` and a strict Content-Security-Policy (`vercel.json`, plus `_headers` for
+Cloudflare Pages/Netlify). The site lists no names: whichever dashboard the passphrase opens is the one shown.
+*Remember on this device* stores the passphrase in that browser only.
+
+**Strength:** the site is only as strong as the passphrase. Anyone can download the encrypted files and guess
+offline, so use the random 6-word suggestion (~51 bits, with 600k PBKDF2 rounds per guess), not something memorable.
+For a login in front of it as well, put the site behind Cloudflare Access (needs jascui.com DNS on Cloudflare).
+
+## Security notes
+
+* Local server: `127.0.0.1` only, no accounts needed (it's your Mac).
+* Imports: the zip is read in place (never extracted to disk); zip-bomb and size limits; XML parsed with entity
+  expansion, DTD loading and network access disabled.
+* Keep FileVault on; Time Machine backups will include `~/HealthDash`.
+* Health data is git-ignored (`*.duckdb`, `*.zip`, `export*.xml`, `site/`, `demo_home/`).
+
+## Project layout
+
+```
+healthdash/
+  ingest/apple_export.py   streaming export.zip parser (lxml iterparse, batched, de-duplicated)
+  ingest/apple_types.py    HealthKit type → name/unit mapping
+  ingest/bp.py             manual entry, CSV import, BP de-duplication, tags
+  metrics.py               daily rollup (phone/watch step de-dup, sleep nights)
+  analysis.py              sittings, features, statistics helpers
+  insights/                one file per area; @insight registry
+  payload.py               the JSON the dashboard renders (shared by local + published)
+  publish.py               encrypted static site builder
+  importer.py              import jobs + inbox folder watcher
+  web/                     FastAPI app, templates, dependency-free SVG charts
+  synth.py                 synthetic export generator (demo + tests)
+tests/                     pytest suite (`make test`)
+```

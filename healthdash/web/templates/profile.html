@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}{{ person.name }} · Profile{% endblock %}
+{% block main %}
+<section class="page-head"><div><h1>{{ person.name }}: profile</h1>
+  <p class="meta">All optional. Each detail unlocks a little more analysis.</p></div></section>
+{% if saved %}<div class="flash ok" role="status"><span class="icon">●</span>Saved.</div>{% endif %}
+<form method="post" action="/p/{{ person.id }}/profile">
+  <div class="two-col">
+    <section class="panel">
+      <h2>About</h2>
+      <p class="hint">Birth year and sex appear on the doctor report. They're filled in from the Apple Health export if left empty.</p>
+      <div class="field"><label for="name">Name</label><input type="text" id="name" name="name" value="{{ person.name }}" required maxlength="60"></div>
+      <div class="row">
+        <div class="field"><label for="birth_year">Birth year</label><input type="number" id="birth_year" name="birth_year" value="{{ person.birth_year or '' }}" min="1900" max="2030"></div>
+        <div class="field"><label for="sex">Sex</label><select id="sex" name="sex">
+          <option value="">Not set</option>
+          <option value="male" {{ 'selected' if person.sex == 'male' }}>Male</option>
+          <option value="female" {{ 'selected' if person.sex == 'female' }}>Female</option></select></div>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Blood pressure medications</h2>
+      <p class="hint">Adding the usual time of day unlocks the "medication timing" analysis.</p>
+      {% set meds = person.medications or [{'name': '', 'time': ''}] %}
+      {% for m in meds %}
+      <div class="row med-row">
+        <div class="field"><label>Medication</label><input type="text" name="med_name" value="{{ m.name }}" placeholder="e.g. Lisinopril 10 mg" maxlength="80"></div>
+        <div class="field"><label>Usual time</label><input type="time" name="med_time" value="{{ m.time }}"></div>
+      </div>
+      {% endfor %}
+      <button class="btn small" type="button" id="add-med">+ Add another</button>
+    </section>
+  </div>
+  <section class="panel" style="margin-top:18px">
+    <h2>Automatic import folder</h2>
+    <p class="hint">A folder on this Mac to watch, for example a shared iCloud Drive folder that {{ person.name }} saves exports into. New files are imported within a minute and moved into an <code>imported</code> subfolder.</p>
+    <div class="field"><label for="inbox_dir">Folder path</label>
+      <input type="text" id="inbox_dir" name="inbox_dir" value="{{ person.inbox_dir or '' }}" placeholder="~/Library/Mobile Documents/com~apple~CloudDocs/Health Inbox/{{ person.name }}"></div>
+  </section>
+  <section class="panel" style="margin-top:18px">
+    <h2>Published dashboard passphrase</h2>
+    <p class="hint">{{ person.name }}'s dashboard on the website is encrypted with this passphrase before it leaves this Mac, so it's the only key to it. Give it to {{ person.name }} in person or by text, never in the same message as the link. Leave empty to keep {{ person.name }} off the website.</p>
+    <div class="field"><label for="publish_passphrase">Passphrase</label>
+      <input type="password" id="publish_passphrase" name="publish_passphrase" value="{{ person.publish_passphrase or '' }}" autocomplete="new-password"></div>
+    <p class="hint">{% if pass_problem and person.publish_passphrase %}<span style="color:var(--bad-text)">▲ {{ pass_problem }}</span> {% endif %}Suggestion: <code>{{ suggestion }}</code> <button class="btn small" type="button" id="use-suggestion" data-value="{{ suggestion }}">Use this</button></p>
+  </section>
+  <div style="margin-top:18px"><button class="btn primary" type="submit">Save profile</button></div>
+</form>
+<section class="panel" style="margin-top:36px">
+  <h2>Delete {{ person.name }}</h2>
+  <p class="hint">Removes this person and all of their data from this Mac. This can't be undone.</p>
+  <form method="post" action="/p/{{ person.id }}/delete" data-confirm="Permanently delete {{ person.name }} and all their data?">
+    <div class="field"><label for="confirm">Type <strong>{{ person.name }}</strong> to confirm</label><input type="text" id="confirm" name="confirm" autocomplete="off"></div>
+    <button class="btn danger" type="submit">Delete person</button>
+  </form>
+</section>
+{% endblock %}

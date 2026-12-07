@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Everyone{% endblock %}
+{% block main %}
+<section class="page-head">
+  <div>
+    <h1>Health dashboards</h1>
+    <p class="meta">One dashboard per person. Each person's data is kept completely separate.</p>
+  </div>
+</section>
+<div class="people-grid">
+  {% for o in overview %}
+  <a class="person-card" href="/p/{{ o.person.id }}">
+    <div class="ph">
+      <div class="avatar">{{ o.person.name[:1]|upper }}</div>
+      <div><h2>{{ o.person.name }}</h2>
+        <div class="pm">{% if o.has_data %}Data through {{ o.asof }}{% else %}No data yet{% endif %}</div></div>
+    </div>
+    {% if o.has_data %}
+    <div class="mini-stats">
+      {% for c in o.cards %}
+      <div><div class="l">{{ c.label }}</div><div class="v">{{ c.value }} <span class="muted" style="font-size:12px;font-weight:400">{{ c.unit }}</span></div></div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </a>
+  {% endfor %}
+  <form class="person-card add-card" method="post" action="/people">
+    <h2>Add a person</h2>
+    <p class="pm">For example Mom. They get their own dashboard, data and (optionally) their own passphrase for the published site.</p>
+    <div class="field"><label for="name">Name</label><input type="text" id="name" name="name" placeholder="Mom" required maxlength="60"></div>
+    <button class="btn primary" type="submit">Add person</button>
+  </form>
+</div>
+{% endblock %}
