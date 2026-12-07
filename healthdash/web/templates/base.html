@@ -15,6 +15,7 @@
       <nav class="nav" aria-label="Person">
         <a href="/p/{{ person.id }}#" data-view="dashboard" class="{{ 'on' if active == 'dashboard' }}">Dashboard</a>
         <a href="/p/{{ person.id }}#report" data-view="report">Doctor report</a>
+        <a href="/p/{{ person.id }}/goals" class="{{ 'on' if active == 'goals' }}">Goals</a>
         <a href="/p/{{ person.id }}/data" class="{{ 'on' if active == 'data' }}">Data</a>
         <a href="/p/{{ person.id }}/profile" class="{{ 'on' if active == 'profile' }}">Profile</a>
       </nav>

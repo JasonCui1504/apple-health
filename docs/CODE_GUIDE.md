@@ -43,6 +43,7 @@ code is written to match: no classes, no clever tricks. It's just **functions**
 | `metrics.py` | Builds the `daily` table. Avoids counting steps twice (iPhone + Watch). Assigns each night's sleep to the morning you wake up. | A new daily number (add it to `ADD_UP` or `AVERAGE`, and to `daily` in `db.py`). |
 | `analysis.py` | `load_person_data(person_id)` gives the `data` dictionary every analysis uses. It also holds the statistics helpers (`compare_groups`, `trend_per_month`, `rank_correlation`) and the formatting helpers. | Rarely; reading it helps when you write an insight. |
 | `insights/*.py` | The analyses. Each one is a single function. The list in `insights/__init__.py` decides which ones run and in what order. | **Most often.** See [ADDING_INSIGHTS.md](ADDING_INSIGHTS.md). |
+| `goals.py` | Daily goals ("7,000 steps a day") and how often they were hit. `GOAL_TYPES` at the top lists the goals on offer and their suggested targets; `DEFAULT_GOALS` is what a new person starts with. Each person's own targets are changed on their **Goals** page. | Offering a new kind of goal, or changing the suggested targets. |
 | `report.py` | The doctor report. The top half decides *what* goes in it (fixed sections, fixed rows). The bottom half draws the PDF. | Changing a row or a section of the report. |
 | `payload.py` | Gathers cards, charts, insights and the report into one dictionary for the page. | A new card at the top of the dashboard. |
 | `publish.py` | Builds the website folder and encrypts each person's data with their passphrase. | Rarely. |
@@ -84,6 +85,9 @@ Things that are easy and safe to change:
   `insights/heart.py`, or `"need": 20` in the insight list.
 * **Report rows:** in `report.py`, each table is a plain list of rows. Change a label or add a row.
   If you add a row, update the test that checks there are exactly 8 rows.
+* **Goals:** each person's targets are changed on their **Goals** page (no code needed). To offer a
+  new kind of goal, copy one of the entries in `GOAL_TYPES` in `goals.py` and point it at a different
+  column of the daily table.
 * **Tags:** add one to `TAGS` in `ingest/blood_pressure.py` (and to `TAG_WORDS` in `report.py` for
   the PDF).
 

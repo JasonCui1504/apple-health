@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS people (
     publish_passphrase VARCHAR,         -- the key for this person's page on the website
     created_at TIMESTAMP DEFAULT current_timestamp
 );
+-- Added later; this line adds it to databases made before it existed.
+-- A list like [{"type": "steps", "target": 7000}]. Empty = use the suggested goals (goals.py).
+ALTER TABLE people ADD COLUMN IF NOT EXISTS goals VARCHAR;
 
 -- Every number Apple Health recorded: heart rate, steps, HRV, ...
 -- "type" is our short name (see ingest/apple_types.py). Types we don't use yet
@@ -249,12 +252,14 @@ def update_person(person_id, **changes):
     Change some of a person's details, e.g. update_person(1, birth_year=1961).
     Only the details you name are changed.
     """
-    allowed = ["name", "birth_year", "sex", "medications", "inbox_dir", "publish_passphrase"]
+    allowed = ["name", "birth_year", "sex", "medications", "inbox_dir", "publish_passphrase", "goals"]
     for field_name, value in changes.items():
         if field_name not in allowed:
             raise ValueError("Unknown person field: " + field_name)
         if field_name == "medications":
             value = json.dumps(value or [])
+        if field_name == "goals" and value is not None:
+            value = json.dumps(value)
         # Safe to put field_name in the SQL: it was checked against the allowed list.
         execute("UPDATE people SET " + field_name + " = ? WHERE id = ?", [value, person_id])
 
@@ -277,6 +282,11 @@ def _clean_person(row):
         person["medications"] = json.loads(person.get("medications") or "[]")
     except json.JSONDecodeError:
         person["medications"] = []
+    if person.get("goals") is not None:
+        try:
+            person["goals"] = json.loads(person["goals"])
+        except json.JSONDecodeError:
+            person["goals"] = None
     if person.get("birth_year") is not None:
         person["birth_year"] = int(person["birth_year"])
     return person

@@ -25,6 +25,7 @@ from fastapi.templating import Jinja2Templates
 
 from healthdash import config, db, publish, settings
 from healthdash.analysis import load_person_data
+from healthdash.goals import edit_page_rows, goals_from_form
 from healthdash.importer import FILE_TYPES, JOBS, start_import_in_background, start_inbox_watcher
 from healthdash.ingest import blood_pressure
 from healthdash.ingest.apple_export import ImportProblem
@@ -227,6 +228,26 @@ def change_reading_tags(person_id: int, reading_id: int, note: str = Form(""),
 
 
 # ---------------------------------------------------------------------------------
+# Goals
+# ---------------------------------------------------------------------------------
+def goals_page(request: Request, person_id: int, saved: int = 0):
+    person = person_or_404(person_id)
+    rows = edit_page_rows(load_person_data(person_id))
+    return show_page(request, "goals.html", person=person, rows=rows, saved=saved, active="goals")
+
+
+async def save_goals(request: Request, person_id: int):
+    person_or_404(person_id)
+    form = await request.form()   # every box on the form, by name
+    if form.get("reset"):
+        db.update_person(person_id, goals=None)   # back to the suggested goals in goals.py
+    else:
+        db.update_person(person_id, goals=goals_from_form(form))
+    after_data_changes(person_id)                  # republish if that's switched on
+    return go_to("/p/" + str(person_id) + "/goals?saved=1")
+
+
+# ---------------------------------------------------------------------------------
 # Profile
 # ---------------------------------------------------------------------------------
 def profile_page(request: Request, person_id: int, saved: int = 0):
@@ -308,6 +329,8 @@ ROUTES = [
     ("POST", "/p/{person_id}/bp", add_reading, None),
     ("POST", "/p/{person_id}/bp/{reading_id}/delete", delete_reading, None),
     ("POST", "/p/{person_id}/bp/{reading_id}/tags", change_reading_tags, None),
+    ("GET", "/p/{person_id}/goals", goals_page, PAGE),
+    ("POST", "/p/{person_id}/goals", save_goals, None),
     ("GET", "/p/{person_id}/profile", profile_page, PAGE),
     ("POST", "/p/{person_id}/profile", save_profile, None),
     ("POST", "/p/{person_id}/delete", delete_person, None),

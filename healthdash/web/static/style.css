@@ -257,6 +257,39 @@ tr:last-child td { border-bottom: none; }
 code, .mono { font-family: var(--mono); font-size: 13px; background: var(--canvas); padding: 2px 6px; border-radius: 6px; color: var(--subtle); }
 pre { background: var(--canvas); border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow-x: auto; font-size: 12px; color: var(--subtle); }
 
+/* ---- goals ------------------------------------------------------------------------------ */
+.block-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.goal-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+@media (max-width: 800px) { .goal-grid { grid-template-columns: 1fr; } }
+.goal-card { gap: 8px; }
+.goal-target-text { font-size: 13px; color: var(--subtle); text-align: right; }
+.goal-percent { margin-left: auto; font-size: 20px; font-weight: 600; color: var(--prose); }
+.goal-days { display: grid; grid-template-columns: repeat(15, 1fr); gap: 4px; margin-top: 4px; }
+.goal-days.r7 { grid-template-columns: repeat(7, 1fr); }
+.goal-days.r90 { grid-template-columns: repeat(30, 1fr); gap: 3px; }
+.goal-days .goal-day { width: 100%; height: auto; aspect-ratio: 1; }
+.goal-days.r7 .goal-day { aspect-ratio: auto; height: 26px; }
+.goal-day { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: var(--lift); border: 1px solid var(--line); }
+.goal-day.hit { background: var(--status-good); border-color: var(--status-good); }
+.goal-day.missed { background: var(--lift); border-color: var(--baseline); }
+.goal-day.none { background: transparent; border-style: dashed; }
+.goal-day.in-progress { background: transparent; border: 1.5px solid var(--accent-bright); }
+.goal-legend { display: flex; gap: 16px; margin-top: 12px; font-size: 13px; color: var(--subtle); }
+.goal-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.goal-months { display: flex; gap: 6px; align-items: flex-end; height: 86px; margin-top: 4px; }
+.goal-month { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; min-width: 0; }
+.goal-month-track { flex: 1; width: 100%; display: flex; align-items: flex-end; background: var(--lift); border-radius: 4px; }
+.goal-month-bar { width: 100%; background: var(--status-good); border-radius: 4px; min-height: 2px; }
+.goal-month-label { font-size: 11px; color: var(--faint); }
+/* goals edit page */
+.goal-edit-list { display: flex; flex-direction: column; gap: 4px; }
+.goal-edit { display: grid; grid-template-columns: 200px 1fr; gap: 6px 16px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.goal-edit:last-child { border-bottom: 0; }
+.goal-target { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.goal-target input { width: 110px; }
+.goal-preview { grid-column: 2; font-size: 13px; }
+@media (max-width: 640px) { .goal-edit { grid-template-columns: 1fr; } .goal-preview { grid-column: 1; } }
+
 /* ---- doctor report ("paper") ---------------------------------------------------------- */
 .report-bar { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 18px; }
 .paper {

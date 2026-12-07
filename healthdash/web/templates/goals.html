@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{{ person.name }} · Goals{% endblock %}
+{% block main %}
+<section class="page-head"><div><h1>{{ person.name }}: goals</h1>
+  <p class="meta">Tick the goals to track and set the daily target. The dashboard counts how many days each one was hit.</p></div></section>
+{% if saved %}<div class="flash ok" role="status"><span class="icon">●</span>Saved. <a href="/p/{{ person.id }}#goals">See them on the dashboard</a></div>{% endif %}
+<form method="post" action="/p/{{ person.id }}/goals">
+  <section class="panel">
+    <div class="goal-edit-list">
+      {% for row in rows %}
+      <div class="goal-edit" data-type="{{ row.type }}" data-direction="{{ row.direction }}" data-recent='{{ row.recent|tojson }}'>
+        <label class="check goal-toggle"><input type="checkbox" name="on_{{ row.type }}" value="1" {{ 'checked' if row.on }}> {{ row.label }}</label>
+        <div class="goal-target">
+          {% if row.type == 'bp' %}
+          <span class="muted">under</span>
+          <input type="number" name="target_bp" value="{{ row.target }}" step="1" min="80" max="200" aria-label="Top number target">
+          <span class="muted">/</span>
+          <input type="number" name="target_bottom_bp" value="{{ row.target_bottom }}" step="1" min="40" max="130" aria-label="Bottom number target">
+          <span class="muted">mmHg (daily average)</span>
+          {% else %}
+          <span class="muted">{{ row.direction }}</span>
+          <input type="number" name="target_{{ row.type }}" value="{{ row.target }}" step="{{ row.step }}" min="0" aria-label="{{ row.label }} target">
+          <span class="muted">{{ row.unit }} a day</span>
+          {% endif %}
+        </div>
+        <div class="goal-preview muted" aria-live="polite"></div>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="hint" style="margin-top:14px">The note under each goal shows how often that target <em>would have</em> been hit over the last 90 days, so you can try different numbers before saving. Days with no data (Watch not worn, no blood pressure taken) are left out.</p>
+  </section>
+  <div style="margin-top:18px; display:flex; gap:10px">
+    <button class="btn primary" type="submit">Save goals</button>
+    <button class="btn" type="submit" name="reset" value="1">Reset to suggested goals</button>
+  </div>
+</form>
+{% endblock %}

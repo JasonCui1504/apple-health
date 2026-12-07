@@ -30,7 +30,7 @@
   function mount(root, payload, opts) {
     opts = Object.assign({ mode: "local" }, opts);
     const span = p0 => p0.first_day ? (parseDay(p0.asof) - parseDay(p0.first_day)) / DAY : 0;
-    const state = { range: span(payload) <= 35 ? 30 : 90 };
+    const state = { range: span(payload) <= 35 ? 30 : 90, goalRange: "30" };
     const render = () => {
       root.textContent = "";
       const view = location.hash === "#report" ? "report" : "dashboard";
@@ -68,6 +68,9 @@
     el("h2", null, "At a glance", glance);
     const cards = el("div", "cards", null, glance);
     p.cards.forEach((c) => card(cards, c));
+
+    // Goals
+    goalsSection(root, p, opts, state);
 
     // Trends
     const trends = el("section", "block", null, root);
@@ -133,6 +136,114 @@
     el("div", "card-sub", c.sub, textCol);
     const sp = el("div", "spark", null, bottom);
     if (c.spark && c.spark.length > 1) C.spark(sp, c.spark);
+  }
+
+  // ---- goals -------------------------------------------------------------------------
+  // The counting happens in goals.py; this draws it. One card per goal.
+  const GOAL_RANGES = [["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "1 year"], ["all", "All"]];
+  const STATUS_WORD = { hit: "hit", missed: "missed", none: "no data", "in progress": "today, still going" };
+
+  function goalsSection(root, p, opts, state) {
+    const box = el("section", "block", null, root);
+    box.id = "goals";
+    const head = el("div", "block-head", null, box);
+    const titleCol = el("div", null, null, head);
+    el("h2", null, "Goals", titleCol);
+    el("p", "meta", "How many days each daily goal was hit. Days with no data are left out.", titleCol);
+    const right = el("div", "block-tools", null, head);
+    const seg = el("div", "segmented", null, right);
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", "Goal period");
+    if (opts.mode === "local") {
+      const edit = el("a", "btn small", "Change goals", right);
+      edit.href = `/p/${p.person.id}/goals`;
+    }
+    const grid = el("div", "goal-grid", null, box);
+    const legend = el("div", "goal-legend", null, box);
+    [["hit", "Hit"], ["missed", "Missed"], ["none", "No data"]].forEach(([cls, label]) => {
+      const item = el("span", null, null, legend);
+      el("span", "goal-day " + cls, null, item).setAttribute("aria-hidden", "true");
+      item.appendChild(document.createTextNode(label));
+    });
+
+    const draw = () => {
+      grid.textContent = "";
+      if (!p.goals || !p.goals.length) {
+        el("p", "muted", "No goals are switched on." + (opts.mode === "local" ? " Use “Change goals” to pick some." : ""), grid);
+        return;
+      }
+      p.goals.forEach((g) => goalCard(grid, g, state.goalRange));
+    };
+    GOAL_RANGES.forEach(([key, label]) => {
+      const b = el("button", key === state.goalRange ? "on" : "", label, seg);
+      b.type = "button";
+      b.setAttribute("aria-pressed", key === state.goalRange);
+      b.onclick = () => {
+        state.goalRange = key;
+        seg.querySelectorAll("button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
+        draw();
+      };
+    });
+    draw();
+  }
+
+  function goalCard(grid, g, range) {
+    const box = el("article", "card goal-card", null, grid);
+    const top = el("div", "card-top", null, box);
+    el("span", "card-label", g.label, top);
+    el("span", "goal-target-text", g.goal, top);
+    if (!g.has_data) {
+      el("p", "muted", "No data for this yet.", box);
+      return;
+    }
+    const w = g.windows[range];
+    const val = el("div", "card-value", null, box);
+    if (w.counted) {
+      el("span", "num", `${w.hit} of ${w.counted}`, val);
+      el("span", "unit", "days", val);
+      el("span", "goal-percent", `${w.percent}%`, val);
+    } else {
+      el("span", "num", "–", val);
+    }
+    const meter = el("div", "meter", null, box);
+    el("div", "meter-fill", null, meter).style.width = (w.percent || 0) + "%";
+    meter.setAttribute("role", "img");
+    meter.setAttribute("aria-label", `Goal hit on ${w.hit} of ${w.counted} days`);
+
+    if (range === "365" || range === "all") goalMonths(box, g, range);
+    else goalDays(box, g.days.slice(-Number(range)), range);
+
+    const facts = [];
+    if (w.average) facts.push(`Average ${w.average}`);
+    facts.push(`Streak ${g.current_streak} day${g.current_streak === 1 ? "" : "s"}`);
+    facts.push(`Best ${g.best_streak}`);
+    if (w.no_data) facts.push(`${w.no_data} day${w.no_data === 1 ? "" : "s"} no data`);
+    el("div", "card-sub", facts.join(" · "), box);
+  }
+
+  function goalDays(box, days, range) {
+    const strip = el("div", "goal-days r" + range, null, box);
+    days.forEach((d) => {
+      const sq = el("span", "goal-day " + d.status.replace(" ", "-"), null, strip);
+      const label = new Date(parseDay(d.day)).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+      sq.title = `${label}: ${d.text} (${STATUS_WORD[d.status]})`;
+    });
+    strip.setAttribute("role", "img");
+    const hits = days.filter((d) => d.status === "hit").length;
+    strip.setAttribute("aria-label", `Day by day: ${hits} of ${days.length} days hit`);
+  }
+
+  function goalMonths(box, g, range) {
+    const months = range === "365" ? g.months.slice(-12) : g.months;
+    const row = el("div", "goal-months", null, box);
+    months.forEach((m) => {
+      const col = el("div", "goal-month", null, row);
+      const track = el("div", "goal-month-track", null, col);
+      const bar = el("div", "goal-month-bar", null, track);
+      bar.style.height = (m.percent || 0) + "%";
+      col.title = m.counted ? `${m.label}: hit on ${m.hit} of ${m.counted} days (${m.percent}%)` : `${m.label}: no data`;
+      el("span", "goal-month-label", m.label, col);
+    });
   }
 
   // ---- trend charts -------------------------------------------------------------------

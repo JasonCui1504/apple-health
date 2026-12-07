@@ -31,6 +31,26 @@
     row.querySelectorAll("input").forEach((i) => (i.value = ""));
     tpl.parentNode.insertBefore(row, addMed);
   });
+  // Goals page: as a target is typed, show how often it would have been hit.
+  document.querySelectorAll(".goal-edit").forEach((row) => {
+    const recent = JSON.parse(row.dataset.recent || "[]");
+    const out = row.querySelector(".goal-preview");
+    const inputs = row.querySelectorAll("input[type=number]");
+    const update = () => {
+      if (!recent.length) { out.textContent = "No data yet for this one."; return; }
+      const target = parseFloat(inputs[0].value);
+      if (isNaN(target)) { out.textContent = ""; return; }
+      let hit = 0;
+      recent.forEach((v) => {
+        if (row.dataset.type === "bp") { if (v[0] < target && v[1] < parseFloat(inputs[1].value)) hit++; }
+        else if (row.dataset.direction === "at least" ? v >= target : v <= target) hit++;
+      });
+      const pct = Math.round((100 * hit) / recent.length);
+      out.textContent = `Would have been hit on ${hit} of ${recent.length} days in the last 90 (${pct}%).`;
+    };
+    inputs.forEach((i) => i.addEventListener("input", update));
+    update();
+  });
   const sugg = document.getElementById("use-suggestion");
   if (sugg) sugg.addEventListener("click", () => {
     const f = document.getElementById("publish_passphrase");

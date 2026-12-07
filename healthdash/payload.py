@@ -15,6 +15,7 @@ import pandas as pd
 
 from healthdash import db
 from healthdash.analysis import bp_category, hours_and_minutes, load_person_data, recent, sittings_in_last
+from healthdash.goals import all_goal_results
 from healthdash.insights import CATEGORIES, run_all_insights
 from healthdash.report import build_report, make_pdf
 
@@ -44,6 +45,7 @@ def build_payload(person_id, include_pdf=False):
         "last_upload": last_upload(person_id),
         "has_data": bool(len(data["daily"]) or len(data["readings"])),
         "cards": make_cards(data),
+        "goals": all_goal_results(data),
         "series": chart_series(data["daily"]),
         "bp_sessions": sittings_for_chart(data["sittings"]),
         "insights": insights,

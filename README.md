@@ -16,8 +16,10 @@ A private, local-first dashboard that combines **Apple Watch / Apple Health** da
 | Trends, 30 days to all time | Insights with likely ranges |
 | ![Unlocking](docs/screenshots/unlocking.png) | ![Doctor report](docs/screenshots/report.png) |
 | A new person: analyses unlock as data arrives | Doctor report on screen |
-| ![Doctor report PDF](docs/screenshots/report-pdf.png) | |
-| Doctor report PDF, page 1 (always the same layout) | |
+| ![Doctor report PDF](docs/screenshots/report-pdf.png) | ![Goals](docs/screenshots/goals.png) |
+| Doctor report PDF, page 1 (always the same layout) | Goals: how many days each was hit |
+| ![Editing goals](docs/screenshots/goals-edit.png) | |
+| Changing goals, with a live "would have been hit" preview | |
 | ![Data](docs/screenshots/data.png) | ![People](docs/screenshots/people.png) |
 | Upload, manual entry with tags, BP log | One dashboard per person |
 | ![Unlock](docs/screenshots/unlock.png) | ![Phone](docs/screenshots/phone.png) |
@@ -83,6 +85,11 @@ Statistics are deliberately conservative: readings within 10 minutes are average
 given as differences in real units with a likely range, and labeled *Clear pattern*, *Likely pattern* or *No clear
 pattern yet*. It describes patterns, not causes, and isn't medical advice.
 
+**Goals:** each dashboard has a Goals section: for each daily goal (steps, exercise, sleep, blood pressure
+under 130/80, plus stand hours, active calories and stairs if switched on) it shows how many days it was hit over
+7 days, 30 days, 90 days, a year or all time, with a day-by-day strip, monthly bars, average and streaks. Change the
+goals and targets on the person's **Goals** page; as you type a target it shows how often it would have been hit.
+
 **Doctor report:** *Doctor report → Download PDF* (works on the published site too). The PDF is built on the Mac
 by `healthdash/report.py`, and the same data always gives a byte-for-byte identical file. The layout is fixed:
 
@@ -146,6 +153,7 @@ healthdash/
   metrics.py               the daily summary (no double-counted steps, sleep nights)
   analysis.py              loads one person's data; sittings; statistics helpers
   insights/                the analyses, one file per area; the list is in insights/__init__.py
+  goals.py                 daily goals and how often each was hit (GOAL_TYPES = what's on offer)
   report.py                the doctor report: what goes in it, and drawing the PDF
   payload.py               everything one dashboard shows, as one dictionary
   publish.py               builds the encrypted website
