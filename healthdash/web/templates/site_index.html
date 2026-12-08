@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Health · jascui</title>
+  <link rel="icon" href="static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+  <header class="site-header no-print"><div class="inner">
+    <div class="header-right"><button class="btn small" id="lock" type="button" hidden>Lock · 锁定</button></div>
+  </div></header>
+  <main>
+    <div id="app">
+      <section class="unlock">
+        <form class="unlock-card" id="unlock-form" autocomplete="off">
+          <h1>Your health dashboard <span class="zh" lang="zh-CN">您的健康主页</span></h1>
+          <p>Enter your passphrase. Your dashboard is encrypted; only your passphrase can open it.</p>
+          <p lang="zh-CN">请输入您的密码。您的健康主页已加密，只有您的密码能打开。</p>
+          <div class="field"><label for="pass">Passphrase · <span lang="zh-CN">密码</span></label><input type="password" id="pass" autocomplete="current-password" required autofocus></div>
+          <label class="check" style="margin-bottom:12px"><input type="checkbox" id="remember"> Remember on this device · <span lang="zh-CN">在这台设备上记住</span></label>
+          <button class="btn primary" type="submit" id="open-btn">Open · 打开</button>
+          <div class="unlock-err" id="err" role="alert"></div>
+        </form>
+      </section>
+    </div>
+  </main>
+  <footer class="site-footer no-print"><div class="inner"><span id="foot-left">Read-only copy · updated when new data arrives</span><span id="foot-right">Not medical advice</span></div></footer>
+  <script src="static/charts.js"></script>
+  <script src="static/app.js"></script>
+  <script src="static/site.js"></script>
+</body>
+</html>

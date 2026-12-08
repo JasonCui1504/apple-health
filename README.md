@@ -1,1 +1,174 @@
-# apple-health
+# HealthDash · health.jascui.com
+
+A private, local-first dashboard that combines **Apple Watch / Apple Health** data with **home blood pressure readings**
+(iHealth or typed in by hand), and turns them into plain-English insights. It supports a dashboard per person
+(Dad, Mom, ...) and a printable doctor report.
+
+![Dashboard](docs/screenshots/dashboard.png)
+
+*Screenshots use synthetic demo data; nothing in this repo is real health data.*
+
+<details><summary>More screenshots</summary>
+
+| | |
+|---|---|
+| ![Trends](docs/screenshots/trends.png) | ![Insights](docs/screenshots/insights.png) |
+| Trends, 30 days to all time | Insights with likely ranges |
+| ![Unlocking](docs/screenshots/unlocking.png) | ![Doctor report](docs/screenshots/report.png) |
+| A new person: analyses unlock as data arrives | Doctor report on screen |
+| ![Doctor report PDF](docs/screenshots/report-pdf.png) | ![Goals](docs/screenshots/goals.png) |
+| Doctor report PDF, page 1 (always the same layout) | Goals: how many days each was hit |
+| ![Editing goals](docs/screenshots/goals-edit.png) | ![In Chinese, with an explanation open](docs/screenshots/chinese.png) |
+| Changing goals, with a live "would have been hit" preview | In Chinese, with a "?" explanation open |
+| ![Data](docs/screenshots/data.png) | ![People](docs/screenshots/people.png) |
+| Upload, manual entry with tags, BP log | One dashboard per person |
+| ![Unlock](docs/screenshots/unlock.png) | ![Phone](docs/screenshots/phone.png) |
+| Published site: passphrase screen | Published site on a phone |
+
+</details>
+
+## How it works
+
+```
+Dad's iPhone ──export.zip──► shared iCloud folder ──► your Mac (parse, store, analyze)
+                                                         │
+                                                         ├─► local dashboard  http://127.0.0.1:8765  (full control)
+                                                         └─► encrypted static site ──► health.jascui.com (read-only)
+```
+
+* **Everything is computed on your Mac.** Data lives in `~/HealthDash/health.duckdb`, outside this repo.
+* **Nothing on your Mac is reachable from the internet.** The local app listens on `127.0.0.1` only. Your Mac only makes
+  outgoing connections (iCloud sync, deploying the site).
+* **The website only holds ciphertext.** Each person's dashboard is encrypted with *their* passphrase
+  (AES-256-GCM, PBKDF2 600k) before it leaves the Mac, and decrypted in their browser. Raw data is never uploaded.
+
+## Quick start (Mac)
+
+```bash
+make setup        # one time: creates .venv and installs dependencies (Python 3.11+)
+make demo-run     # optional: explore with synthetic Dad + Mom data
+make run          # the real thing, using ~/HealthDash
+```
+
+Then in the browser: **Add a person → Data → upload `export.zip`.**
+
+### Getting the data in
+
+| Source | How |
+|---|---|
+| **Apple Health** | iPhone → Health app → profile picture (top right) → **Export All Health Data** → share the zip. Upload it on the *Data* page, or save it into the person's inbox folder. Re-uploading a newer export is fine: everything already imported is skipped. |
+| **iHealth blood pressure** | Easiest: in the iHealth app allow it to write to Apple Health, then readings arrive with the export. Or import iHealth's CSV export on the *Data* page (column names are detected automatically). |
+| **By hand** | *Data → Add a blood pressure reading*, with optional tags (coffee, stress, took meds...). Tags feed the "Your notes" analysis. |
+
+**Hands-off option:** create a shared iCloud Drive folder per person (e.g. `Health Inbox/Dad`), share it with
+Dad only, and set it as his *Automatic import folder* in *Profile*. When he saves an export there, it's imported
+within a minute (while the app is running; `make launchagent` starts it at login).
+
+## What it shows
+
+**At a glance:** blood pressure (30-day average + AHA category), resting heart rate, HRV, sleep, steps and weekly exercise,
+each compared with the person's own usual.
+
+**Trends:** blood pressure sittings with running averages and the 130/80 lines, resting HR, HRV, sleep stages and
+steps over 30 days, 90 days, 1 year or all time.
+
+**Insights** (18 to start). Each one waits until there's enough data and shows its progress ("12 of 30 sittings") until then:
+
+| Area | Insights |
+|---|---|
+| Blood pressure | Where it stands · Morning vs evening · Long-term direction · Medication timing · Your tags (coffee, stress...) |
+| What moves your BP | Sleep vs BP · Yesterday's steps vs BP · HRV vs BP · Active weeks → next week's BP · Pattern scan across every metric (false-discovery corrected) |
+| Heart & fitness | Resting HR trend · HRV trend · Recovery watch (vs your own normal) · VO₂ max trend |
+| Sleep & activity | Sleep schedule · Exercise vs deep sleep · Activity this month · Weekdays vs weekends |
+
+Statistics are deliberately conservative: readings within 10 minutes are averaged into one *sitting*, results are
+given as differences in real units with a likely range, and labeled *Clear pattern*, *Likely pattern* or *No clear
+pattern yet*. It describes patterns, not causes, and isn't medical advice.
+
+**Goals:** each dashboard has a Goals section: for each daily goal (steps, exercise, sleep, blood pressure
+under 130/80, plus stand hours, active calories and stairs if switched on) it shows how many days it was hit over
+7 days, 30 days, 90 days, a year or all time, with a day-by-day strip, monthly bars, average and streaks. Change the
+goals and targets on the person's **Goals** page; as you type a target it shows how often it would have been hit.
+
+**Doctor report:** *Doctor report → Download PDF* (works on the published site too). The PDF is built on the Mac
+by `healthdash/report.py`, and the same data always gives a byte-for-byte identical file. The layout is fixed:
+
+| Page | Section | What's in it |
+|---|---|---|
+| 1 | 1. Home blood pressure | The same 8 rows every time, last 30 vs last 90 days: average, morning, evening, highest, lowest, number of sittings, sittings at or above 130/80, AHA category |
+| 1 | 2. Blood pressure, last 90 days | Dot chart on a fixed 60–180 mmHg scale, guide lines at 130 and 80 |
+| 1 | 3. Heart and fitness | Resting HR, HRV, walking HR, VO₂ max, blood oxygen, breathing rate |
+| 1 | 4. Sleep and activity | Sleep, deep sleep, bedtime, steps, exercise per week, weight |
+| 2 | 5. Patterns to discuss | Up to 5 findings rated *clear* or *likely* (blood pressure, links, heart) |
+| 2+ | 6. Blood pressure log | Every reading from the last 30 days, with pulse and notes |
+
+Anything missing shows "–" instead of moving things around.
+
+**English and Chinese:** an **English | 中文** switch at the top of every dashboard (and the published site)
+switches all the cards, goals, charts and insights between English and Simplified Chinese. The translations were
+written by hand. The doctor report and PDF stay in English for the doctor.
+
+**Explanations:** every card, goal, chart and insight has a small **?**. Hovering over it on a computer, or tapping it
+on a phone, shows what the number means in plain words (in the chosen language). Edit them in
+`healthdash/explanations.py`.
+
+**Editing the code:** the Python is written in a plain style (functions, lists and dictionaries; no classes) with
+comments in everyday English. Start with [docs/CODE_GUIDE.md](docs/CODE_GUIDE.md). To add an analysis, see
+[docs/ADDING_INSIGHTS.md](docs/ADDING_INSIGHTS.md). Every HealthKit type is stored, including ones not analyzed
+yet, so new analyses work on old imports.
+
+## Publishing to health.jascui.com
+
+1. In each person's *Profile*, set a **passphrase** (the suggested 6-word one is good). Give it to them in person
+   or by text, never in the same message as the link. People without a passphrase are not published.
+2. *Publish → Build.* The encrypted site is written to `~/HealthDash/site` (an `index.html`, static JS/CSS and one
+   encrypted blob per person with a random file name).
+3. Deploy that folder as its own Vercel project (separate from the personal_website project):
+   ```bash
+   npm i -g vercel
+   cd ~/HealthDash/site && vercel link     # once: create project "health-jascui"
+   vercel deploy --prod --yes
+   ```
+   In Vercel → project → Domains, add `health.jascui.com` (Vercel shows the DNS record to add if needed).
+4. Optional: in *Publish → Settings*, set the deploy command to `vercel deploy --prod --yes` and tick
+   *Rebuild and deploy automatically after every import*.
+
+The site sends `noindex`, `no-store` and a strict Content-Security-Policy (`vercel.json`, plus `_headers` for
+Cloudflare Pages/Netlify). The site lists no names: whichever dashboard the passphrase opens is the one shown.
+*Remember on this device* stores the passphrase in that browser only.
+
+**Strength:** the site is only as strong as the passphrase. Anyone can download the encrypted files and guess
+offline, so use the random 6-word suggestion (~51 bits, with 600k PBKDF2 rounds per guess), not something memorable.
+For a login in front of it as well, put the site behind Cloudflare Access (needs jascui.com DNS on Cloudflare).
+
+## Security notes
+
+* Local server: `127.0.0.1` only, no accounts needed (it's your Mac).
+* Imports: the zip is read in place (never extracted to disk); zip-bomb and size limits; XML parsed with entity
+  expansion, DTD loading and network access disabled.
+* Keep FileVault on; Time Machine backups will include `~/HealthDash`.
+* Health data is git-ignored (`*.duckdb`, `*.zip`, `export*.xml`, `site/`, `demo_home/`).
+
+## Project layout
+
+```
+healthdash/
+  db.py                    the database: tables, and helpers to read/write them
+  ingest/apple_export.py   reads export.zip from the Health app (fast, skips duplicates)
+  ingest/apple_types.py    Apple's names and units -> our short names, US units
+  ingest/blood_pressure.py typed-in readings, CSV import, tags
+  importer.py              one entry point for any file; background imports; inbox folders
+  metrics.py               the daily summary (no double-counted steps, sleep nights)
+  analysis.py              loads one person's data; sittings; statistics helpers
+  insights/                the analyses, one file per area; the list is in insights/__init__.py
+  goals.py                 daily goals and how often each was hit (GOAL_TYPES = what's on offer)
+  report.py                the doctor report: what goes in it, and drawing the PDF
+  payload.py               everything one dashboard shows, as one dictionary
+  publish.py               builds the encrypted website
+  web/app.py               the local dashboard (one function per page)
+  web/templates, static    page layouts, styling, charts
+  cli.py                   `healthdash serve / import / publish / demo`
+  synth.py                 makes realistic fake data (demo + tests)
+tests/                     automatic checks (`make test`)
+docs/CODE_GUIDE.md         a plain-English tour of the code
+```

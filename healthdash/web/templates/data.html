@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}{{ person.name }} · Data{% endblock %}
+{% block main %}
+<section class="page-head">
+  <div><h1>{{ person.name }}: data</h1>
+    <p class="meta">Add an Apple Health export, import a blood pressure file, or type a reading in by hand.</p></div>
+  <div class="actions"><a class="btn" href="/p/{{ person.id }}">View dashboard</a></div>
+</section>
+
+{% if welcome %}<div class="flash ok"><span class="icon">●</span>{{ person.name }} is set up. Add their first data below.</div>{% endif %}
+{% if error %}<div class="flash err" role="alert"><span class="icon">▲</span>{{ error }}</div>{% endif %}
+{% if added %}<div class="flash ok" role="status"><span class="icon">●</span>{{ added }}</div>{% endif %}
+{% if job %}
+<div class="flash progress-box" id="job" data-job="{{ job.id }}" data-next="/p/{{ person.id }}">
+  Importing <strong>{{ job.filename }}</strong>
+  <div class="meter"><div class="meter-fill" style="width:0%"></div></div>
+  <span class="job-msg muted">Starting…</span>
+</div>
+{% endif %}
+
+<div class="two-col">
+  <section class="panel">
+    <h2>Upload a file</h2>
+    <p class="hint">The Apple Health <code>export.zip</code> (iPhone → Health → profile picture → Export All Health Data), or a blood pressure <code>.csv</code> from the iHealth app. Re-uploading a newer export is fine: anything already here is skipped.</p>
+    <form method="post" action="/p/{{ person.id }}/upload" enctype="multipart/form-data" class="drop">
+      <div>Choose the file</div>
+      <input type="file" name="file" accept=".zip,.xml,.csv" required>
+      <div><button class="btn primary" type="submit">Upload and analyze</button></div>
+    </form>
+    {% if person.inbox_dir %}
+    <p class="hint" style="margin-top:14px">Also watching <code>{{ person.inbox_dir }}</code>: files saved there are imported automatically.</p>
+    {% else %}
+    <p class="hint" style="margin-top:14px">Tip: set a shared iCloud folder in <a href="/p/{{ person.id }}/profile">Profile</a> and exports saved there import by themselves.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel" id="manual">
+    <h2>Add a blood pressure reading</h2>
+    <p class="hint">Best practice: sit quietly for 5 minutes, take two readings a minute apart, and enter both.</p>
+    <form method="post" action="/p/{{ person.id }}/bp">
+      <div class="row">
+        <div class="field"><label for="systolic">Top number (systolic)</label><input type="number" id="systolic" name="systolic" min="50" max="300" required placeholder="128" inputmode="numeric"></div>
+        <div class="field"><label for="diastolic">Bottom number (diastolic)</label><input type="number" id="diastolic" name="diastolic" min="30" max="200" required placeholder="82" inputmode="numeric"></div>
+        <div class="field"><label for="pulse">Pulse (optional)</label><input type="number" id="pulse" name="pulse" min="25" max="250" placeholder="68" inputmode="numeric"></div>
+      </div>
+      <div class="field"><label for="when">Date and time</label><input type="datetime-local" id="when" name="when" value="{{ now }}" required></div>
+      <div class="field"><label>Anything going on? (optional, helps the analysis)</label>
+        <div class="check-grid">{% for key, label in tags.items() %}<label class="check"><input type="checkbox" name="tags" value="{{ key }}">{{ label }}</label>{% endfor %}</div></div>
+      <div class="field"><label for="note">Note (optional)</label><input type="text" id="note" name="note" maxlength="200" placeholder="e.g. left arm, after walk"></div>
+      <button class="btn primary" type="submit">Save reading</button>
+    </form>
+  </section>
+</div>
+
+<section class="panel" id="log" style="margin-top:18px">
+  <h2>Blood pressure log</h2>
+  <p class="hint">{{ total }} reading{{ '' if total == 1 else 's' }} in total, newest first.{% if total > 200 %} The 200 most recent are listed.{% endif %}</p>
+  {% macro bp_rows(rows) %}
+    {% for r in rows %}
+      <tr>
+        <td>{{ r.ts.strftime('%a %b %-d, %Y · %-I:%M %p') }}</td>
+        <td><strong>{{ r.sys }}/{{ r.dia }}</strong></td>
+        <td>{{ r.pulse if r.pulse is not none else '–' }}</td>
+        <td>{% for t in r.tags %}<span class="pill">{{ tags.get(t, t) }}</span>{% endfor %}<span class="muted">{{ r.note }}</span></td>
+        <td class="muted">{{ r.source }}</td>
+        <td><form method="post" action="/p/{{ person.id }}/bp/{{ r.id }}/delete" data-confirm="Delete this reading?"><button class="btn link" type="submit">Delete</button></form></td>
+      </tr>
+    {% endfor %}
+  {% endmacro %}
+  {% if readings %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>When</th><th>Reading</th><th>Pulse</th><th>Tags & notes</th><th>Source</th><th></th></tr></thead>
+    <tbody>{{ bp_rows(readings[:25]) }}</tbody>
+  </table></div>
+  {% if readings|length > 25 %}
+  <details style="margin-top:10px"><summary>Show {{ readings|length - 25 }} older readings</summary>
+    <div class="table-wrap"><table><tbody>{{ bp_rows(readings[25:]) }}</tbody></table></div>
+  </details>
+  {% endif %}
+  {% else %}<p class="muted">No readings yet.</p>{% endif %}
+</section>
+
+<section class="panel" style="margin-top:18px">
+  <h2>Import history</h2>
+  {% if uploads %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>When</th><th>File</th><th>Result</th></tr></thead>
+    <tbody>{% for u in uploads %}
+      <tr><td>{{ u.uploaded_at.strftime('%b %-d, %-I:%M %p') }}</td><td>{{ u.filename }}</td>
+      <td>{% if u.status == 'done' %}
+        {% set s = u.summary %}
+        {% if 'records_read' in s %}{{ '{:,}'.format(s.records_read) }} records read · {{ '{:,}'.format(s.samples) }} new samples · {{ s.bp_readings }} new BP readings
+        {% else %}{{ s.bp_readings }} new BP readings{% if s.skipped %} · {{ s.skipped }} rows skipped{% endif %}{% endif %}
+      {% elif u.status == 'failed' %}<span style="color:var(--bad-text)">▲ {{ u.summary.error }}</span>
+      {% else %}<span class="muted">In progress…</span>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">Nothing imported yet.</p>{% endif %}
+</section>
+{% endblock %}

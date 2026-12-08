@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}Health{% endblock %} · jascui</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="inner">
+      {% if person %}
+      <nav class="nav" aria-label="Person">
+        <a href="/p/{{ person.id }}#" data-view="dashboard" class="{{ 'on' if active == 'dashboard' }}">Dashboard</a>
+        <a href="/p/{{ person.id }}#report" data-view="report">Doctor report</a>
+        <a href="/p/{{ person.id }}/goals" class="{{ 'on' if active == 'goals' }}">Goals</a>
+        <a href="/p/{{ person.id }}/data" class="{{ 'on' if active == 'data' }}">Data</a>
+        <a href="/p/{{ person.id }}/profile" class="{{ 'on' if active == 'profile' }}">Profile</a>
+      </nav>
+      {% endif %}
+      <div class="header-right">
+        {% if people|length > 1 or person %}
+        <select class="person-switch" id="person-switch" aria-label="Switch person">
+          <option value="/">Everyone</option>
+          {% for p in people %}<option value="/p/{{ p.id }}" {{ 'selected' if person and person.id == p.id }}>{{ p.name }}</option>{% endfor %}
+        </select>
+        {% endif %}
+        <nav class="nav"><a href="/publish" class="{{ 'on' if active == 'publish' }}">Publish</a></nav>
+      </div>
+    </div>
+  </header>
+  <main>{% block main %}{% endblock %}</main>
+  <footer class="site-footer"><div class="inner">
+    <span>Runs on this Mac only · nothing here is reachable from the internet</span>
+    <span>Not medical advice</span>
+  </div></footer>
+  <script src="/static/charts.js"></script>
+  <script src="/static/app.js"></script>
+  <script src="/static/boot.js"></script>
+</body>
+</html>

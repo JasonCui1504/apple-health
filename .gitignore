@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+.pytest_cache/
+# Health data never goes in git
+/data/
+*.duckdb
+*.duckdb.wal
+*.zip
+export*.xml
+/site/
+demo_home/

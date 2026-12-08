@@ -1,0 +1,375 @@
+"""
+The local dashboard website (http://127.0.0.1:8765).
+
+It only listens on 127.0.0.1, which means "this Mac only": nothing else on the
+network or the internet can reach it.
+
+How it's laid out: each web address (like /p/1/data) has one function below that
+answers it. The list called ROUTES at the bottom connects addresses to functions.
+A function gets what was typed into a form as ordinary arguments; `Form("")` just
+means "this comes from a form field, and is empty if left blank".
+"""
+
+import json
+import shlex
+import subprocess
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote_plus
+
+import pandas as pd
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from healthdash import config, db, publish, settings
+from healthdash.analysis import load_person_data
+from healthdash.goals import edit_page_rows, goals_from_form
+from healthdash.importer import FILE_TYPES, JOBS, start_import_in_background, start_inbox_watcher
+from healthdash.ingest import blood_pressure
+from healthdash.ingest.apple_export import ImportProblem
+from healthdash.insights import run_all_insights
+from healthdash.metrics import load_readings, rebuild_daily
+from healthdash.payload import build_payload
+from healthdash.report import build_report, make_pdf
+
+HERE = Path(__file__).parent
+templates = Jinja2Templates(directory=HERE / "templates")
+
+
+def english(text):
+    """
+    The pages on this Mac (Data, Profile, Goals, Publish) are in English.
+    Text that comes in both languages is a dictionary {"en": ..., "zh": ...}; this picks the English.
+    Used in templates as {{ something|english }}.
+    """
+    if isinstance(text, dict):
+        return text.get("en", "")
+    return text
+
+
+templates.env.filters["english"] = english
+
+# What happened the last few times we published (shown on the Publish page).
+PUBLISH_LOG = []
+
+
+# ---------------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------------
+def person_or_404(person_id):
+    person = db.get_person(person_id)
+    if person is None:
+        raise HTTPException(404, "No such person")
+    return person
+
+
+def show_page(request, template_name, **values):
+    """Fill in an HTML template from web/templates/ and send it."""
+    values.setdefault("people", db.get_people())
+    return templates.TemplateResponse(request, template_name, values)
+
+
+def go_to(address):
+    """Send the browser on to another page (after a form is submitted)."""
+    return RedirectResponse(address, 303)
+
+
+def for_address(text):
+    """Make text safe to put in a web address ('Saved!' -> 'Saved%21')."""
+    return quote_plus(text)
+
+
+def payload_for_page(payload):
+    """The dashboard data, made safe to put inside the page's HTML."""
+    return json.dumps(payload).replace("</", "<\\/")
+
+
+def after_data_changes(person_id):
+    """Called after every import or new reading: republish if that's switched on."""
+    if settings.load()["auto_publish"]:
+        publish_and_deploy()
+
+
+def publish_and_deploy(deploy=True):
+    result = publish.build_site()
+    result["deploy"] = None
+    command = settings.load()["deploy_command"]
+    if deploy and command:
+        try:
+            finished = subprocess.run(shlex.split(command), cwd=result["out"], capture_output=True,
+                                      text=True, timeout=600)
+            output = (finished.stdout + finished.stderr)[-3000:]
+            result["deploy"] = {"ok": finished.returncode == 0, "output": output}
+        except (OSError, subprocess.TimeoutExpired) as error:
+            result["deploy"] = {"ok": False, "output": str(error)}
+    result["at"] = datetime.now().strftime("%b %-d, %-I:%M %p")
+    PUBLISH_LOG.append(result)
+    return result
+
+
+# ---------------------------------------------------------------------------------
+# People
+# ---------------------------------------------------------------------------------
+def home_page(request: Request):
+    overview = []
+    for person in db.get_people():
+        payload = build_payload(person["id"])
+        overview.append({"person": person, "cards": payload["cards"][:2], "asof": payload["asof"],
+                         "has_data": payload["has_data"]})
+    return show_page(request, "people.html", overview=overview)
+
+
+def add_person(name: str = Form(...)):
+    name = name.strip()[:60]
+    if not name:
+        return go_to("/")
+    person_id = db.add_person(name)
+    return go_to("/p/" + str(person_id) + "/data?welcome=1")
+
+
+# ---------------------------------------------------------------------------------
+# Dashboard and doctor's report
+# ---------------------------------------------------------------------------------
+def dashboard_page(request: Request, person_id: int):
+    person = person_or_404(person_id)
+    payload = build_payload(person_id)
+    return show_page(request, "dashboard.html", person=person, payload_json=payload_for_page(payload),
+                     active="dashboard")
+
+
+def payload_json(person_id: int):
+    person_or_404(person_id)
+    return JSONResponse(build_payload(person_id))
+
+
+def report_pdf(person_id: int):
+    person = person_or_404(person_id)
+    data = load_person_data(person_id)
+    report = build_report(data, run_all_insights(data))
+    filename = "health-report-" + person["name"].lower().replace(" ", "-") + ".pdf"
+    safe_filename = "".join(c for c in filename if c.isalnum() or c in "-.") or "health-report.pdf"
+    return Response(make_pdf(report), media_type="application/pdf",
+                    headers={"Content-Disposition": 'inline; filename="' + safe_filename + '"'})
+
+
+# ---------------------------------------------------------------------------------
+# Adding data
+# ---------------------------------------------------------------------------------
+def data_page(request: Request, person_id: int, job: str = "", error: str = "", added: str = "",
+              welcome: int = 0):
+    person = person_or_404(person_id)
+    readings = load_readings(person_id).sort_values("ts", ascending=False)
+    rows = []
+    for reading in readings.head(200).to_dict("records"):
+        pulse = None
+        if not pd.isna(reading["pulse"]):   # isna = "is missing"
+            pulse = round(reading["pulse"])
+        note = ""
+        if isinstance(reading["note"], str):
+            note = reading["note"]
+        rows.append({
+            "id": int(reading["id"]), "ts": reading["ts"],
+            "sys": round(reading["systolic"]), "dia": round(reading["diastolic"]),
+            "pulse": pulse,
+            "tags": json.loads(reading["tags"] or "[]"),
+            "note": note,
+            "source": reading["source"] or "",
+        })
+    uploads = db.query("SELECT * FROM uploads WHERE person_id = ? ORDER BY uploaded_at DESC LIMIT 15",
+                       [person_id]).to_dict("records")
+    for upload_row in uploads:
+        upload_row["summary"] = json.loads(upload_row["summary"] or "{}")
+    return show_page(request, "data.html", person=person, readings=rows, total=len(readings),
+                     uploads=uploads, tags=blood_pressure.TAGS, job=JOBS.get(job), error=error,
+                     added=added, welcome=welcome, now=datetime.now().strftime("%Y-%m-%dT%H:%M"),
+                     active="data")
+
+
+async def upload(person_id: int, file: UploadFile = File(...)):
+    person_or_404(person_id)
+    data_address = "/p/" + str(person_id) + "/data"
+    extension = Path(file.filename or "upload").suffix.lower()
+    if extension not in FILE_TYPES:
+        return go_to(data_address + "?error=" + for_address("Upload the export.zip from the Health app, or a .csv"))
+
+    # Save the upload to a temporary file, 1 MB at a time (exports can be huge).
+    handle, temporary_path = tempfile.mkstemp(suffix=extension, dir=config.uploads_dir())
+    with open(handle, "wb") as saved:
+        chunk = await file.read(1024 * 1024)
+        while chunk:
+            saved.write(chunk)
+            chunk = await file.read(1024 * 1024)
+
+    job_id = start_import_in_background(person_id, temporary_path, file.filename or "upload",
+                                        when_done=after_data_changes)
+    return go_to(data_address + "?job=" + job_id)
+
+
+def job_status(job_id: str):
+    job = JOBS.get(job_id)
+    if job is None:
+        raise HTTPException(404)
+    return {"status": job["status"], "progress": job["progress"], "message": job["message"],
+            "summary": job["summary"]}
+
+
+def add_reading(person_id: int, when: str = Form(...), systolic: float = Form(...),
+                diastolic: float = Form(...), pulse: str = Form(""), note: str = Form(""),
+                tags: list[str] = Form(default=[])):
+    person_or_404(person_id)
+    data_address = "/p/" + str(person_id) + "/data"
+    try:
+        pulse_number = float(pulse) if pulse.strip() else None
+        added = blood_pressure.add_reading_by_hand(person_id, datetime.fromisoformat(when), systolic,
+                                                   diastolic, pulse_number, tags, note)
+    except (ValueError, ImportProblem) as problem:
+        return go_to(data_address + "?error=" + for_address(str(problem)))
+    rebuild_daily(person_id)
+    after_data_changes(person_id)
+    message = "Reading saved." if added else "That reading was already in the log."
+    return go_to(data_address + "?added=" + for_address(message) + "#log")
+
+
+def delete_reading(person_id: int, reading_id: int):
+    person_or_404(person_id)
+    blood_pressure.delete_reading(person_id, reading_id)
+    rebuild_daily(person_id)
+    return go_to("/p/" + str(person_id) + "/data#log")
+
+
+def change_reading_tags(person_id: int, reading_id: int, note: str = Form(""),
+                        tags: list[str] = Form(default=[])):
+    person_or_404(person_id)
+    blood_pressure.change_tags(person_id, reading_id, tags, note)
+    return go_to("/p/" + str(person_id) + "/data#log")
+
+
+# ---------------------------------------------------------------------------------
+# Goals
+# ---------------------------------------------------------------------------------
+def goals_page(request: Request, person_id: int, saved: int = 0):
+    person = person_or_404(person_id)
+    rows = edit_page_rows(load_person_data(person_id))
+    return show_page(request, "goals.html", person=person, rows=rows, saved=saved, active="goals")
+
+
+async def save_goals(request: Request, person_id: int):
+    person_or_404(person_id)
+    form = await request.form()   # every box on the form, by name
+    if form.get("reset"):
+        db.update_person(person_id, goals=None)   # back to the suggested goals in goals.py
+    else:
+        db.update_person(person_id, goals=goals_from_form(form))
+    after_data_changes(person_id)                  # republish if that's switched on
+    return go_to("/p/" + str(person_id) + "/goals?saved=1")
+
+
+# ---------------------------------------------------------------------------------
+# Profile
+# ---------------------------------------------------------------------------------
+def profile_page(request: Request, person_id: int, saved: int = 0):
+    person = person_or_404(person_id)
+    return show_page(request, "profile.html", person=person, saved=saved, active="profile",
+                     suggestion=publish.suggest_passphrase(),
+                     pass_problem=publish.passphrase_problem(person.get("publish_passphrase")))
+
+
+def save_profile(person_id: int, name: str = Form(...), birth_year: str = Form(""), sex: str = Form(""),
+                 inbox_dir: str = Form(""), publish_passphrase: str = Form(""),
+                 med_name: list[str] = Form(default=[]), med_time: list[str] = Form(default=[])):
+    person_or_404(person_id)
+    medications = []
+    for medication_name, dose_time in zip(med_name, med_time):
+        if medication_name.strip():
+            medications.append({"name": medication_name.strip()[:80], "time": dose_time.strip()[:5]})
+
+    year = None
+    if birth_year.strip().isdigit() and 1900 < int(birth_year) <= datetime.now().year:
+        year = int(birth_year)
+    if sex not in ["male", "female"]:
+        sex = None
+
+    db.update_person(person_id, name=name.strip()[:60] or "Unnamed", birth_year=year, sex=sex,
+                     inbox_dir=inbox_dir.strip() or None,
+                     publish_passphrase=publish_passphrase.strip() or None, medications=medications)
+    return go_to("/p/" + str(person_id) + "/profile?saved=1")
+
+
+def delete_person(person_id: int, confirm: str = Form("")):
+    person = person_or_404(person_id)
+    if confirm.strip() != person["name"]:   # they must type the name to confirm
+        return go_to("/p/" + str(person_id) + "/profile")
+    db.delete_person(person_id)
+    return go_to("/")
+
+
+# ---------------------------------------------------------------------------------
+# Publishing
+# ---------------------------------------------------------------------------------
+def publish_page(request: Request, done: int = 0):
+    status = []
+    for person in db.get_people():
+        status.append({"name": person["name"], "id": person["id"],
+                       "problem": publish.passphrase_problem(person.get("publish_passphrase"))})
+    last = PUBLISH_LOG[-1] if PUBLISH_LOG else None
+    return show_page(request, "publish.html", status=status, settings=settings.load(), log=last, done=done,
+                     site_dir=str(config.site_dir()), active="publish")
+
+
+def publish_now(deploy: str = Form("")):
+    publish_and_deploy(deploy=bool(deploy))
+    return go_to("/publish?done=1")
+
+
+def save_publish_settings(auto_publish: str = Form(""), deploy_command: str = Form(""),
+                          site_url: str = Form("")):
+    settings.save({"auto_publish": bool(auto_publish), "deploy_command": deploy_command.strip(),
+                   "site_url": site_url.strip()})
+    return go_to("/publish")
+
+
+# ---------------------------------------------------------------------------------
+# Which function answers which address.
+#   (method, address, function, kind of answer)
+# {person_id} in an address is filled in from the address itself, e.g. /p/2 -> person_id=2.
+# ---------------------------------------------------------------------------------
+PAGE = HTMLResponse
+ROUTES = [
+    ("GET", "/", home_page, PAGE),
+    ("POST", "/people", add_person, None),
+    ("GET", "/p/{person_id}", dashboard_page, PAGE),
+    ("GET", "/p/{person_id}/payload.json", payload_json, None),
+    ("GET", "/p/{person_id}/report.pdf", report_pdf, None),
+    ("GET", "/p/{person_id}/data", data_page, PAGE),
+    ("POST", "/p/{person_id}/upload", upload, None),
+    ("GET", "/api/jobs/{job_id}", job_status, None),
+    ("POST", "/p/{person_id}/bp", add_reading, None),
+    ("POST", "/p/{person_id}/bp/{reading_id}/delete", delete_reading, None),
+    ("POST", "/p/{person_id}/bp/{reading_id}/tags", change_reading_tags, None),
+    ("GET", "/p/{person_id}/goals", goals_page, PAGE),
+    ("POST", "/p/{person_id}/goals", save_goals, None),
+    ("GET", "/p/{person_id}/profile", profile_page, PAGE),
+    ("POST", "/p/{person_id}/profile", save_profile, None),
+    ("POST", "/p/{person_id}/delete", delete_person, None),
+    ("GET", "/publish", publish_page, PAGE),
+    ("POST", "/publish", publish_now, None),
+    ("POST", "/publish/settings", save_publish_settings, None),
+]
+
+
+def create_app(watch_inboxes=True):
+    """Build the web app. The database must already be open (db.open_database())."""
+    app = FastAPI(title="HealthDash", docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    for method, address, function, answer_kind in ROUTES:
+        if answer_kind is None:
+            app.add_api_route(address, function, methods=[method])
+        else:
+            app.add_api_route(address, function, methods=[method], response_class=answer_kind)
+    if watch_inboxes:
+        start_inbox_watcher(when_imported=after_data_changes)
+    return app
