@@ -19,7 +19,7 @@ A private, local-first dashboard that combines **Apple Watch / Apple Health** da
 | ![Doctor report PDF](docs/screenshots/report-pdf.png) | ![Goals](docs/screenshots/goals.png) |
 | Doctor report PDF, page 1 (always the same layout) | Goals: how many days each was hit |
 | ![Editing goals](docs/screenshots/goals-edit.png) | ![In Chinese, with an explanation open](docs/screenshots/chinese.png) |
-| Changing goals, with a live "would have been hit" preview | |
+| Changing goals, with a live "would have been hit" preview | In Chinese, with a "?" explanation open |
 | ![Data](docs/screenshots/data.png) | ![People](docs/screenshots/people.png) |
 | Upload, manual entry with tags, BP log | One dashboard per person |
 | ![Unlock](docs/screenshots/unlock.png) | ![Phone](docs/screenshots/phone.png) |
