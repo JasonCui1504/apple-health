@@ -46,6 +46,8 @@ code is written to match: no classes, no clever tricks. It's just **functions**
 | `goals.py` | Daily goals ("7,000 steps a day") and how often they were hit. `GOAL_TYPES` at the top lists the goals on offer and their suggested targets; `DEFAULT_GOALS` is what a new person starts with. Each person's own targets are changed on their **Goals** page. | Offering a new kind of goal, or changing the suggested targets. |
 | `report.py` | The doctor report. The top half decides *what* goes in it (fixed sections, fixed rows). The bottom half draws the PDF. | Changing a row or a section of the report. |
 | `payload.py` | Gathers cards, charts, insights and the report into one dictionary for the page. | A new card at the top of the dashboard. |
+| `explanations.py` | The text in the little **?** bubbles, in English and Chinese. One entry per "?" (`card_bp`, `goal_steps`, `chart_sleep`...). | Rewording an explanation. |
+| `language.py` | `both(english, chinese)`, plus the Chinese words for blood pressure categories, months and times. | Rarely. |
 | `publish.py` | Builds the website folder and encrypts each person's data with their passphrase. | Rarely. |
 | `web/app.py` | One function per page. The `ROUTES` list at the bottom connects web addresses to functions. | A new page or form. |
 | `web/static/app.js`, `charts.js`, `style.css` | What the dashboard looks like (JavaScript and CSS). | Look and feel. |
@@ -81,6 +83,10 @@ Everything stays on the Mac in `~/HealthDash`. The website only ever gets an enc
 Things that are easy and safe to change:
 
 * **Wording:** every sentence on screen is in plain text inside the Python or JavaScript. Search for it.
+  Most text is written twice, like `both("Steady at about 60 bpm.", "基本稳定，大约 60 次/分。")`.
+  Change both halves, so English and Chinese say the same thing. (The test `tests/test_language.py`
+  fails if one half is left empty.)
+* **The "?" explanations:** all in `explanations.py`, one entry each, English then Chinese.
 * **Thresholds:** for example `SITTING_GAP_MINUTES = 10` in `analysis.py`, `TREND_DAYS_NEEDED` in
   `insights/heart.py`, or `"need": 20` in the insight list.
 * **Report rows:** in `report.py`, each table is a plain list of rows. Change a label or add a row.
@@ -90,6 +96,19 @@ Things that are easy and safe to change:
   column of the daily table.
 * **Tags:** add one to `TAGS` in `ingest/blood_pressure.py` (and to `TAG_WORDS` in `report.py` for
   the PDF).
+
+## English and Chinese
+
+The dashboard has an **English | 中文** switch. It remembers the choice on that phone or computer.
+
+* Text that comes from Python is written with `both(english, chinese)`, which just makes the
+  dictionary `{"en": english, "zh": chinese}`. The page picks the half it needs.
+* Buttons and headings that live in `app.js` use `t("Goals", "目标")`, the same idea in JavaScript.
+* The translations were written by hand, not by an online translator. Ask a native speaker to read
+  anything that's important to get exactly right.
+* The **doctor report and PDF stay in English**, because they're for the doctor. In Chinese mode the
+  report page says so at the top.
+* The pages only you use on the Mac (Data, Profile, Goals, Publish) are in English.
 
 ## Reading the Python: the few patterns used
 

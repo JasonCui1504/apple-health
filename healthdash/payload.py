@@ -15,8 +15,10 @@ import pandas as pd
 
 from healthdash import db
 from healthdash.analysis import bp_category, hours_and_minutes, load_person_data, recent, sittings_in_last
+from healthdash.explanations import EXPLANATIONS
 from healthdash.goals import all_goal_results
 from healthdash.insights import CATEGORIES, run_all_insights
+from healthdash.language import both, bp_category_both, hours_and_minutes_chinese
 from healthdash.report import build_report, make_pdf
 
 KM_TO_MILES = 0.621371
@@ -50,6 +52,7 @@ def build_payload(person_id, include_pdf=False):
         "bp_sessions": sittings_for_chart(data["sittings"]),
         "insights": insights,
         "categories": CATEGORIES,
+        "explanations": EXPLANATIONS,
         "report": report,
     }
     if include_pdf:
@@ -105,51 +108,72 @@ def sittings_for_chart(sittings):
 
 # ---------------------------------------------------------------------------------
 # The six "At a glance" cards
+#
+# Each card is a dictionary. Every piece of text on it is in both languages.
+# (The explanation behind each card's "?" is in explanations.py, under "card_" + its id.)
 # ---------------------------------------------------------------------------------
+NO_WATCH_DATA = both("No recent data from the Watch", "手表最近没有数据")
+
+
 def make_cards(data):
-    return [
-        blood_pressure_card(data),
-        measurement_card(data, "rhr", "Resting heart rate", "resting_hr", "bpm", "7-day average",
-                         better="lower", same_within=1),
-        measurement_card(data, "hrv", "Heart-rate variability", "hrv", "ms",
-                         "7-day average · higher means better recovery", better="higher", same_within=2),
-        sleep_card(data),
-        measurement_card(data, "steps", "Steps", "steps", "steps", "7-day daily average", better="higher",
-                         same_within=300),
-        exercise_card(data),
-    ]
+    resting_heart_rate = measurement_card(
+        data, card_id="rhr", label=both("Resting heart rate", "静息心率"), column="resting_hr",
+        unit=both("bpm", "次/分"), subtitle=both("7-day average", "7天平均"),
+        better="lower", same_within=1)
+    heart_rate_variability = measurement_card(
+        data, card_id="hrv", label=both("Heart-rate variability", "心率变异性"), column="hrv",
+        unit=both("ms", "毫秒"), subtitle=both("7-day average · higher means better recovery", "7天平均 · 越高说明恢复越好"),
+        better="higher", same_within=2)
+    steps = measurement_card(
+        data, card_id="steps", label=both("Steps", "步数"), column="steps",
+        unit=both("steps", "步"), subtitle=both("7-day daily average", "最近7天的日平均"),
+        better="higher", same_within=300)
+    return [blood_pressure_card(data), resting_heart_rate, heart_rate_variability, sleep_card(data), steps,
+            exercise_card(data)]
+
+
+def empty_card(card_id, label, message, spark):
+    """A card with no number yet, just a message."""
+    return {"id": card_id, "label": label, "value": "–", "unit": "", "sub": message,
+            "status": None, "delta": None, "spark": spark}
 
 
 def blood_pressure_card(data):
+    label = both("Blood pressure", "血压")
     this_month = sittings_in_last(data, 30)
     month_before = sittings_in_last(data, 30, skip_days=30)
-    all_systolic = []
+    last_20 = []   # the little line on the card: the last 20 top numbers
     if len(data["sittings"]):
         for value in data["sittings"]["systolic"].tail(20):
-            all_systolic.append(round(value))
+            last_20.append(round(value))
     if len(this_month) == 0:
         if len(data["sittings"]):
-            message = "No readings in the last 30 days"
+            message = both("No readings in the last 30 days", "最近30天没有测量")
         else:
-            message = "No readings yet. Add one under Data."
-        return {"id": "bp", "label": "Blood pressure", "value": "–", "unit": "", "sub": message,
-                "status": None, "delta": None, "spark": all_systolic}
+            message = both("No readings yet. Add one under Data.", "还没有读数。")
+        return empty_card("bp", label, message, last_20)
 
     systolic = this_month["systolic"].mean()
     diastolic = this_month["diastolic"].mean()
-    label, level = bp_category(systolic, diastolic)
+    category, level = bp_category(systolic, diastolic)
+
     delta = None
     if len(month_before) >= 2:
         change = systolic - month_before["systolic"].mean()
         if abs(change) < 2:
-            delta = {"text": "Same as the month before", "good": None}
+            delta = {"text": both("Same as the month before", "和上个月一样"), "good": None}
         else:
-            sign = "+" if change > 0 else "−"
-            delta = {"text": "{}{:.0f} vs the month before".format(sign, abs(change)), "good": change < 0}
-    plural = "" if len(this_month) == 1 else "s"
-    return {"id": "bp", "label": "Blood pressure", "value": "{:.0f}/{:.0f}".format(systolic, diastolic),
-            "unit": "mmHg", "sub": "30-day average of {} sitting{}".format(len(this_month), plural),
-            "status": {"label": label, "level": level}, "delta": delta, "spark": all_systolic}
+            amount = "{}{:.0f}".format(sign_of(change), abs(change))
+            delta = {"text": both(amount + " vs the month before", "比上个月 " + amount), "good": change < 0}
+
+    count = len(this_month)
+    if count == 1:
+        subtitle = both("30-day average of 1 sitting", "30天平均（1次测量）")
+    else:
+        subtitle = both("30-day average of {} sittings".format(count), "30天平均（{}次测量）".format(count))
+    return {"id": "bp", "label": label, "value": "{:.0f}/{:.0f}".format(systolic, diastolic),
+            "unit": both("mmHg", "mmHg"), "sub": subtitle,
+            "status": {"label": bp_category_both(category), "level": level}, "delta": delta, "spark": last_20}
 
 
 def measurement_card(data, card_id, label, column, unit, subtitle, better, same_within):
@@ -160,62 +184,74 @@ def measurement_card(data, card_id, label, column, unit, subtitle, better, same_
     for value in recent(data, column, 30).values:
         spark.append(rounded(value, 1))
     if len(last_week) == 0:
-        return {"id": card_id, "label": label, "value": "–", "unit": "", "sub": "No recent data from the Watch",
-                "status": None, "delta": None, "spark": spark}
+        return empty_card(card_id, label, NO_WATCH_DATA, spark)
+
     now = last_week.mean()
-    if unit == "steps":
-        value_text = "{:,.0f}".format(now)
+    if card_id == "steps":
+        value_text = "{:,.0f}".format(now)   # 8172 -> "8,172"
     else:
         value_text = "{:.0f}".format(now)
+
     delta = None
     if len(usual):
         change = now - usual.mean()
         if abs(change) <= same_within:
-            delta = {"text": "Same as usual", "good": None}
+            delta = {"text": both("Same as usual", "和平时一样"), "good": None}
         else:
-            sign = "+" if change > 0 else "−"
-            amount = "{:,.0f}".format(abs(change))
-            if unit != "steps":
-                amount = amount + " " + unit
-            good = (change < 0) if better == "lower" else (change > 0)
-            delta = {"text": "{}{} vs your usual".format(sign, amount), "good": good}
+            amount = "{}{:,.0f}".format(sign_of(change), abs(change))
+            if better == "lower":
+                good = change < 0
+            else:
+                good = change > 0
+            delta = {"text": both(amount + " " + unit["en"] + " vs your usual", "比平时 " + amount + " " + unit["zh"]),
+                     "good": good}
     return {"id": card_id, "label": label, "value": value_text, "unit": unit, "sub": subtitle,
             "status": None, "delta": delta, "spark": spark}
 
 
 def sleep_card(data):
+    label = both("Sleep", "睡眠")
     last_week = recent(data, "sleep_min", 7)
     usual = recent(data, "sleep_min", 28, skip_days=7)
     spark = []
     for value in recent(data, "sleep_min", 30).values:
         spark.append(rounded(value, 0))
     if len(last_week) == 0:
-        return {"id": "sleep", "label": "Sleep", "value": "–", "unit": "", "sub": "No recent data from the Watch",
-                "status": None, "delta": None, "spark": spark}
+        return empty_card("sleep", label, NO_WATCH_DATA, spark)
+
     delta = None
     if len(usual):
         change = last_week.mean() - usual.mean()
         if abs(change) <= 10:
-            delta = {"text": "Same as usual", "good": None}
+            delta = {"text": both("Same as usual", "和平时一样"), "good": None}
         else:
-            sign = "+" if change > 0 else "−"
-            delta = {"text": "{}{:.0f} min vs your usual".format(sign, abs(change)), "good": None}
-    return {"id": "sleep", "label": "Sleep", "value": hours_and_minutes(last_week.mean()), "unit": "",
-            "sub": "7-night average", "status": None, "delta": delta, "spark": spark}
+            amount = "{}{:.0f}".format(sign_of(change), abs(change))
+            delta = {"text": both(amount + " min vs your usual", "比平时 " + amount + " 分钟"), "good": None}
+    average = last_week.mean()
+    value = both(hours_and_minutes(average), hours_and_minutes_chinese(average))
+    return {"id": "sleep", "label": label, "value": value, "unit": "", "sub": both("7-night average", "最近7晚平均"),
+            "status": None, "delta": delta, "spark": spark}
 
 
 def exercise_card(data):
+    label = both("Exercise this week", "本周锻炼")
     last_week = recent(data, "exercise_min", 7)
     spark = []
     for value in recent(data, "exercise_min", 30).values:
         spark.append(rounded(value, 0))
     if len(last_week) == 0:
-        return {"id": "exercise", "label": "Exercise this week", "value": "–", "unit": "",
-                "sub": "No recent data from the Watch", "status": None, "delta": None, "spark": spark}
+        return empty_card("exercise", label, NO_WATCH_DATA, spark)
     total = float(last_week.sum())
-    return {"id": "exercise", "label": "Exercise this week", "value": "{:.0f}".format(total), "unit": "min",
-            "sub": "Guideline: 150 min a week", "status": None, "delta": None, "goal": 150, "progress": total,
-            "spark": spark}
+    return {"id": "exercise", "label": label, "value": "{:.0f}".format(total), "unit": both("min", "分钟"),
+            "sub": both("Guideline: 150 min a week", "建议：每周150分钟"), "status": None, "delta": None,
+            "goal": 150, "progress": total, "spark": spark}
+
+
+def sign_of(number):
+    """'+' for a rise, '−' for a fall."""
+    if number > 0:
+        return "+"
+    return "−"
 
 
 # ---------------------------------------------------------------------------------

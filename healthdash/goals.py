@@ -25,70 +25,71 @@ How days are counted:
 import pandas as pd
 
 from healthdash.analysis import hours_and_minutes
+from healthdash.language import both, hours_and_minutes_chinese, month_chinese
 
 GOAL_TYPES = {
     "steps": {
-        "label": "Steps",
+        "label": both("Steps", "步数"),
         "column": "steps",            # which column of the daily table to look at
         "direction": "at least",      # "at least" or "at most"
         "default": 7000,
-        "unit": "steps",
+        "unit": both("steps", "步"),
         "input_step": 500,            # how much the arrows on the edit page change it by
         "adds_up_during_day": True,
     },
     "exercise": {
-        "label": "Exercise",
+        "label": both("Exercise", "锻炼"),
         "column": "exercise_min",
         "direction": "at least",
         "default": 30,
-        "unit": "minutes",
+        "unit": both("minutes", "分钟"),
         "input_step": 5,
         "adds_up_during_day": True,
     },
     "sleep": {
-        "label": "Sleep",
+        "label": both("Sleep", "睡眠"),
         "column": "sleep_min",
         "direction": "at least",
         "default": 7,
-        "unit": "hours",
+        "unit": both("hours", "小时"),
         "divide_by": 60,              # the daily table has minutes; the goal is in hours
         "input_step": 0.25,
         "adds_up_during_day": False,
     },
     "stand": {
-        "label": "Stand hours",
+        "label": both("Stand hours", "站立小时数"),
         "column": "stand_hours",
         "direction": "at least",
         "default": 10,
-        "unit": "hours",
+        "unit": both("hours", "小时"),
         "input_step": 1,
         "adds_up_during_day": True,
     },
     "active_kcal": {
-        "label": "Active calories",
+        "label": both("Active calories", "活动消耗"),
         "column": "active_kcal",
         "direction": "at least",
         "default": 400,
-        "unit": "Cal",
+        "unit": both("Cal", "千卡"),
         "input_step": 50,
         "adds_up_during_day": True,
     },
     "flights": {
-        "label": "Flights of stairs",
+        "label": both("Flights of stairs", "爬楼层数"),
         "column": "flights",
         "direction": "at least",
         "default": 5,
-        "unit": "flights",
+        "unit": both("flights", "层"),
         "input_step": 1,
         "adds_up_during_day": True,
     },
     "bp": {
-        "label": "Blood pressure",
+        "label": both("Blood pressure", "血压"),
         "column": "bp_sys",           # plus bp_dia: both numbers must be under target
         "direction": "under",
         "default": 130,
         "default_bottom": 80,
-        "unit": "mmHg",
+        "unit": both("mmHg", "mmHg"),
         "input_step": 1,
         "adds_up_during_day": False,
     },
@@ -118,14 +119,19 @@ def goals_for(person):
 
 
 def describe_goal(goal):
-    """{'type': 'steps', 'target': 7000} -> '7,000 steps or more a day'"""
+    """{'type': 'steps', 'target': 7000} -> '7,000 steps or more a day' (and the same in Chinese)"""
     kind = GOAL_TYPES[goal["type"]]
+    target = format_number(goal["target"])
+    unit = kind["unit"]
     if goal["type"] == "bp":
-        return "Under {}/{} (daily average)".format(format_number(goal["target"]),
-                                                   format_number(goal.get("target_bottom", kind["default_bottom"])))
+        bottom = format_number(goal.get("target_bottom", kind["default_bottom"]))
+        return both("Under {}/{} (daily average)".format(target, bottom),
+                    "低于 {}/{}（当天平均）".format(target, bottom))
     if kind["direction"] == "at least":
-        return "{} {} or more a day".format(format_number(goal["target"]), kind["unit"])
-    return "{} {} or less a day".format(format_number(goal["target"]), kind["unit"])
+        return both("{} {} or more a day".format(target, unit["en"]),
+                    "每天至少 {} {}".format(target, unit["zh"]))
+    return both("{} {} or less a day".format(target, unit["en"]),
+                "每天最多 {} {}".format(target, unit["zh"]))
 
 
 def format_number(number):
@@ -194,12 +200,13 @@ def day_by_day(data, goal):
         entry = {"day": day.strftime("%Y-%m-%d")}
         if value is None or pd.isna(value):
             entry["status"] = "none"
-            entry["text"] = "No data"
+            entry["text"] = both("No data", "没有数据")
         elif goal["type"] == "bp":
             bottom = daily["bp_dia"].get(day)
             met = value < goal["target"] and bottom < goal.get("target_bottom", kind["default_bottom"])
             entry["status"] = "hit" if met else "missed"
-            entry["text"] = "{:.0f}/{:.0f}".format(value, bottom)
+            reading = "{:.0f}/{:.0f}".format(value, bottom)
+            entry["text"] = both(reading, reading)
             entry["top"] = float(value)
             entry["bottom"] = float(bottom)
         else:
@@ -221,10 +228,12 @@ def day_by_day(data, goal):
 
 
 def format_amount(goal_type, value):
+    """8120 steps -> "8,120 steps" / "8,120 步";  sleep minutes -> "7h 25m" / "7小时25分" """
     kind = GOAL_TYPES[goal_type]
     if goal_type == "sleep":
-        return hours_and_minutes(value)
-    return "{:,.0f} {}".format(value, kind["unit"])
+        return both(hours_and_minutes(value), hours_and_minutes_chinese(value))
+    number = "{:,.0f}".format(value)
+    return both(number + " " + kind["unit"]["en"], number + " " + kind["unit"]["zh"])
 
 
 def summarize(days, goal):
@@ -255,7 +264,8 @@ def summarize(days, goal):
     if pressures:
         top = sum(p[0] for p in pressures) / len(pressures)
         bottom = sum(p[1] for p in pressures) / len(pressures)
-        summary["average"] = "{:.0f}/{:.0f} mmHg".format(top, bottom)
+        reading = "{:.0f}/{:.0f} mmHg".format(top, bottom)
+        summary["average"] = both(reading, reading)
     return summary
 
 
@@ -278,12 +288,13 @@ def streaks(days):
 
 
 def by_month(days):
-    """[{"month": "2026-11", "label": "Nov", "hit": 20, "counted": 28, "percent": 71}, ...]"""
+    """[{"month": "2026-11", "label": both("Nov", "11月"), "hit": 20, "counted": 28, "percent": 71}, ...]"""
     months = {}
     for entry in days:
         month = entry["day"][:7]
         if month not in months:
-            months[month] = {"month": month, "label": pd.Timestamp(month + "-01").strftime("%b"),
+            first_day = pd.Timestamp(month + "-01")
+            months[month] = {"month": month, "label": both(first_day.strftime("%b"), month_chinese(first_day)),
                              "hit": 0, "counted": 0}
         if entry["status"] == "hit":
             months[month]["hit"] += 1

@@ -30,7 +30,7 @@ def test_counts_hits_and_skips_days_without_data():
 def test_sleep_rounds_to_the_minute_it_shows():
     data = make_days([8000, 8000], sleep_min=[419.6, 300])
     days = day_by_day(data, {"type": "sleep", "target": 7})
-    assert days[0]["status"] == "hit" and days[0]["text"] == "7h 00m"
+    assert days[0]["status"] == "hit" and days[0]["text"] == {"en": "7h 00m", "zh": "7小时00分"}
     assert days[1]["status"] == "missed"
 
 
@@ -54,6 +54,6 @@ def test_goals_page_saves_and_dashboard_uses_them(home, export_zip):
     assert client.get("/p/" + str(dad) + "/goals").status_code == 200
     client.post("/p/" + str(dad) + "/goals", data={"on_steps": "1", "target_steps": "12000"})
     goals = client.get("/p/" + str(dad) + "/payload.json").json()["goals"]
-    assert [g["goal"] for g in goals] == ["12,000 steps or more a day"]
+    assert [g["goal"]["en"] for g in goals] == ["12,000 steps or more a day"]
     client.post("/p/" + str(dad) + "/goals", data={"reset": "1"})
     assert len(client.get("/p/" + str(dad) + "/payload.json").json()["goals"]) == 4

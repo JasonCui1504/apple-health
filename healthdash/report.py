@@ -87,16 +87,18 @@ def build_report(data, insights):
 
 
 def blood_pressure_table(data):
-    windows = [sittings_in_last(data, 30), sittings_in_last(data, 90)]
+    # Each row is: [what it is, value for the last 30 days, value for the last 90 days]
+    last_30 = sittings_in_last(data, 30)
+    last_90 = sittings_in_last(data, 90)
     rows = [
-        ["Average (top/bottom)"] + [average_bp(w) for w in windows],
-        ["Morning average (sittings)"] + [period_average(w, "morning") for w in windows],
-        ["Evening average (sittings)"] + [period_average(w, "evening") for w in windows],
-        ["Highest sitting"] + [extreme_sitting(w, highest=True) for w in windows],
-        ["Lowest sitting"] + [extreme_sitting(w, highest=False) for w in windows],
-        ["Sittings (individual readings)"] + [count_sittings(w) for w in windows],
-        ["Sittings at or above 130/80"] + [count_high(w) for w in windows],
-        ["Category of the average"] + [category_of_average(w) for w in windows],
+        ["Average (top/bottom)", average_bp(last_30), average_bp(last_90)],
+        ["Morning average (sittings)", period_average(last_30, "morning"), period_average(last_90, "morning")],
+        ["Evening average (sittings)", period_average(last_30, "evening"), period_average(last_90, "evening")],
+        ["Highest sitting", extreme_sitting(last_30, highest=True), extreme_sitting(last_90, highest=True)],
+        ["Lowest sitting", extreme_sitting(last_30, highest=False), extreme_sitting(last_90, highest=False)],
+        ["Sittings (individual readings)", count_sittings(last_30), count_sittings(last_90)],
+        ["Sittings at or above 130/80", count_high(last_30), count_high(last_90)],
+        ["Category of the average", category_of_average(last_30), category_of_average(last_90)],
     ]
     return {"columns": ["Measure", "Last 30 days", "Last 90 days"], "rows": rows}
 
@@ -108,7 +110,9 @@ def average_bp(sittings):
 
 
 def period_average(sittings, period):
-    part = sittings[sittings["period"] == period] if len(sittings) else sittings
+    if len(sittings) == 0:
+        return MISSING
+    part = sittings[sittings["period"] == period]   # keep only the morning (or evening) sittings
     if len(part) == 0:
         return MISSING
     return "{:.0f}/{:.0f} ({})".format(part["systolic"].mean(), part["diastolic"].mean(), len(part))
@@ -153,25 +157,36 @@ def average_of(data, column, days, decimals=0, unit="", multiply=1.0):
 
 
 def heart_table(data):
+    # Each row is: [what it is, average over 30 days, average over 90 days]
     rows = [
-        ["Resting heart rate"] + [average_of(data, "resting_hr", d, unit="bpm") for d in (30, 90)],
-        ["Heart-rate variability"] + [average_of(data, "hrv", d, unit="ms") for d in (30, 90)],
-        ["Walking heart rate"] + [average_of(data, "walking_hr", d, unit="bpm") for d in (30, 90)],
-        ["Cardio fitness (VO2 max)"] + [average_of(data, "vo2max", d, decimals=1) for d in (30, 90)],
-        ["Blood oxygen, overnight"] + [average_of(data, "spo2", d, unit="%") for d in (30, 90)],
-        ["Breathing rate, overnight"] + [average_of(data, "resp_rate", d, decimals=1, unit="/min") for d in (30, 90)],
+        ["Resting heart rate",
+         average_of(data, "resting_hr", 30, unit="bpm"), average_of(data, "resting_hr", 90, unit="bpm")],
+        ["Heart-rate variability",
+         average_of(data, "hrv", 30, unit="ms"), average_of(data, "hrv", 90, unit="ms")],
+        ["Walking heart rate",
+         average_of(data, "walking_hr", 30, unit="bpm"), average_of(data, "walking_hr", 90, unit="bpm")],
+        ["Cardio fitness (VO2 max)",
+         average_of(data, "vo2max", 30, decimals=1), average_of(data, "vo2max", 90, decimals=1)],
+        ["Blood oxygen, overnight",
+         average_of(data, "spo2", 30, unit="%"), average_of(data, "spo2", 90, unit="%")],
+        ["Breathing rate, overnight",
+         average_of(data, "resp_rate", 30, decimals=1, unit="/min"),
+         average_of(data, "resp_rate", 90, decimals=1, unit="/min")],
     ]
     return {"columns": ["Measure", "30 days", "90 days"], "rows": rows}
 
 
 def sleep_activity_table(data):
+    # Each row is: [what it is, value over 30 days, value over 90 days]
     rows = [
-        ["Sleep per night"] + [duration(data, "sleep_min", d) for d in (30, 90)],
-        ["Deep sleep per night"] + [duration(data, "deep_min", d) for d in (30, 90)],
-        ["Usual bedtime"] + [usual_bedtime(data, d) for d in (30, 90)],
-        ["Steps per day"] + [average_of(data, "steps", d) for d in (30, 90)],
-        ["Exercise per week"] + [exercise_per_week(data, d) for d in (30, 90)],
-        ["Weight"] + [average_of(data, "weight_kg", d, decimals=1, unit="lb", multiply=KG_TO_LB) for d in (30, 90)],
+        ["Sleep per night", duration(data, "sleep_min", 30), duration(data, "sleep_min", 90)],
+        ["Deep sleep per night", duration(data, "deep_min", 30), duration(data, "deep_min", 90)],
+        ["Usual bedtime", usual_bedtime(data, 30), usual_bedtime(data, 90)],
+        ["Steps per day", average_of(data, "steps", 30), average_of(data, "steps", 90)],
+        ["Exercise per week", exercise_per_week(data, 30), exercise_per_week(data, 90)],
+        ["Weight",
+         average_of(data, "weight_kg", 30, decimals=1, unit="lb", multiply=KG_TO_LB),
+         average_of(data, "weight_kg", 90, decimals=1, unit="lb", multiply=KG_TO_LB)],
     ]
     return {"columns": ["Measure", "30 days", "90 days"], "rows": rows}
 
@@ -209,7 +224,7 @@ def patterns(insights):
             continue
         if insight["confidence"] not in ("clear", "likely"):
             continue
-        text = insight["title"] + ": " + insight["headline"]
+        text = insight["title"]["en"] + ": " + insight["headline"]["en"]   # the report is in English
         if insight["confidence"] == "likely":
             text = text + " (likely, not yet certain)"
         items.append(text)
@@ -231,11 +246,13 @@ def reading_log(data, start):
                 notes.append(TAG_WORDS.get(tag, tag))
             if reading["note"]:
                 notes.append(str(reading["note"]))
-            pulse = reading["pulse"]
+            if pd.isna(reading["pulse"]):   # isna = "is missing"
+                pulse = MISSING
+            else:
+                pulse = "{:.0f}".format(reading["pulse"])
             rows.append([reading["ts"].strftime("%a %b %-d"), reading["ts"].strftime("%-I:%M %p"),
                          "{:.0f}/{:.0f}".format(reading["systolic"], reading["diastolic"]),
-                         MISSING if pulse is None or pulse != pulse else "{:.0f}".format(pulse),
-                         "; ".join(notes)])
+                         pulse, "; ".join(notes)])
     if not rows:
         rows.append(["No readings in the last 30 days", "", "", "", ""])
     return {"columns": ["Date", "Time", "Reading (mmHg)", "Pulse", "Notes"], "rows": rows}

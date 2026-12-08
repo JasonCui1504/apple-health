@@ -9,7 +9,7 @@
     <div class="goal-edit-list">
       {% for row in rows %}
       <div class="goal-edit" data-type="{{ row.type }}" data-direction="{{ row.direction }}" data-recent='{{ row.recent|tojson }}'>
-        <label class="check goal-toggle"><input type="checkbox" name="on_{{ row.type }}" value="1" {{ 'checked' if row.on }}> {{ row.label }}</label>
+        <label class="check goal-toggle"><input type="checkbox" name="on_{{ row.type }}" value="1" {{ 'checked' if row.on }}> {{ row.label|english }}</label>
         <div class="goal-target">
           {% if row.type == 'bp' %}
           <span class="muted">under</span>
@@ -19,8 +19,8 @@
           <span class="muted">mmHg (daily average)</span>
           {% else %}
           <span class="muted">{{ row.direction }}</span>
-          <input type="number" name="target_{{ row.type }}" value="{{ row.target }}" step="{{ row.step }}" min="0" aria-label="{{ row.label }} target">
-          <span class="muted">{{ row.unit }} a day</span>
+          <input type="number" name="target_{{ row.type }}" value="{{ row.target }}" step="{{ row.step }}" min="0" aria-label="{{ row.label|english }} target">
+          <span class="muted">{{ row.unit|english }} a day</span>
           {% endif %}
         </div>
         <div class="goal-preview muted" aria-live="polite"></div>

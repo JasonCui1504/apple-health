@@ -21,6 +21,7 @@ import pandas as pd
 from scipy import stats
 
 from healthdash import db
+from healthdash.language import CONFIDENCE_TEXT   # "Clear pattern" etc., in both languages
 from healthdash.metrics import load_daily, load_readings
 
 # Readings closer together than this are one sitting. (Doctors suggest taking two
@@ -266,11 +267,6 @@ def confidence_label(p, n):
     return "unclear"
 
 
-CONFIDENCE_TEXT = {
-    "clear": "Clear pattern",
-    "likely": "Likely pattern, worth watching",
-    "unclear": "No clear pattern yet",
-}
 
 
 def without_blanks(values):

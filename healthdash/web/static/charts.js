@@ -38,9 +38,17 @@
   const linear = (d0, d1, r0, r1) => (v) => r0 + ((v - d0) / (d1 - d0 || 1)) * (r1 - r0);
   const axisFmt = (ticks) => { const big = Math.max(...ticks.map(Math.abs)) >= 10000; return (v) => v === 0 ? "0" : big ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + "K" : fmtNum(v); };
   const fmtNum = (v) => Math.abs(v) >= 10000 ? (v / 1000).toFixed(0) + "K" : Math.abs(v) >= 1000 ? v.toLocaleString() : String(Math.round(v * 10) / 10);
+  // ---- language: dates and the few words the charts write themselves -------------
+  let LANG = "en";
+  const setLanguage = (lang) => { LANG = lang === "zh" ? "zh" : "en"; };
+  const say = (english, chinese) => (LANG === "zh" ? chinese : english);
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const fmtDay = (d) => MONTHS[d.getMonth()] + " " + d.getDate();
-  const fmtDayLong = (d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()] + " " + fmtDay(d);
+  const monthName = (d) => say(MONTHS[d.getMonth()], d.getMonth() + 1 + "月");
+  const fmtDay = (d) => say(MONTHS[d.getMonth()] + " " + d.getDate(), d.getMonth() + 1 + "月" + d.getDate() + "日");
+  const fmtDayLong = (d) => say(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()] + " " + fmtDay(d),
+    fmtDay(d) + " 周" + "日一二三四五六"[d.getDay()]);
+  // Rough text width in pixels: Chinese characters are about twice as wide as English letters.
+  const textWidth = (text, perLetter) => { let w = 0; for (const ch of String(text)) w += ch.charCodeAt(0) > 0x2e80 ? perLetter * 1.9 : perLetter; return w; };
 
   function timeTicks(t0, t1, width) {
     const days = (t1 - t0) / 864e5, maxTicks = Math.max(2, Math.floor(width / 80));
@@ -49,7 +57,7 @@
     if (days > 120) {
       const d = new Date(start.getFullYear(), start.getMonth() + 1, 1);
       const every = Math.ceil(days / 30 / maxTicks);
-      for (let i = 0; d <= t1; i++, d.setMonth(d.getMonth() + 1)) if (i % every === 0) ticks.push({ t: +d, label: MONTHS[d.getMonth()] + (d.getMonth() === 0 ? " " + d.getFullYear() : "") });
+      for (let i = 0; d <= t1; i++, d.setMonth(d.getMonth() + 1)) if (i % every === 0) ticks.push({ t: +d, label: d.getMonth() === 0 ? say("Jan " + d.getFullYear(), d.getFullYear() + "年1月") : monthName(d) });
     } else {
       const every = Math.max(1, Math.ceil(days / maxTicks / 7)) * 7;
       const d = new Date(start); d.setHours(0, 0, 0, 0);
@@ -241,7 +249,7 @@
 
   function empty(f, msg) {
     const t = svg("text", { x: f.width / 2, y: f.height / 2, "text-anchor": "middle", class: "empty" }, f.root);
-    t.textContent = msg || "No data in this range yet";
+    t.textContent = msg || say("No data in this range yet", "这段时间还没有数据");
   }
 
   // ---- sparkline (stat tiles) ---------------------------------------------------
@@ -267,8 +275,8 @@
     const lo = Math.min(...items.map((i) => i.lo), opts.zero ? 0 : Infinity);
     const hi = Math.max(...items.map((i) => i.hi), opts.zero ? 0 : -Infinity);
     const pad = (hi - lo) * 0.12 || 1;
-    const longest = Math.max(...items.map((i) => String(i.label).length));
-    const width = Math.max(el.clientWidth || 300, 240), rowH = 30, labelW = Math.min(longest * 6.6 + 8, width * 0.48), valueW = 64;
+    const longest = Math.max(...items.map((i) => textWidth(i.label, 6.6)));
+    const width = Math.max(el.clientWidth || 300, 240), rowH = 30, labelW = Math.min(longest + 8, width * 0.48), valueW = 64;
     const height = items.length * rowH + 22;
     const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": opts.label || "" }, el);
     const x = linear(lo - pad, hi + pad, labelW + 8, width - valueW);
@@ -292,7 +300,8 @@
       const val = svg("text", { x: width, y: cy + 4, "text-anchor": "end", class: "row-value" }, root);
       val.textContent = (opts.signed && it.value > 0 ? "+" : "") + fmtNum(it.value) + (opts.unitShort ? " " + opts.unitShort : "");
       const title = svg("title", {}, svg("rect", { x: 0, y: i * rowH, width, height: rowH, fill: "transparent" }, root));
-      title.textContent = `${it.label}: ${fmtNum(it.value)} (likely range ${fmtNum(it.lo)} to ${fmtNum(it.hi)})${it.n ? ", n=" + it.n : ""}`;
+      title.textContent = say(`${it.label}: ${fmtNum(it.value)} (likely range ${fmtNum(it.lo)} to ${fmtNum(it.hi)})${it.n ? ", n=" + it.n : ""}`,
+        `${it.label}：${fmtNum(it.value)}（可能范围 ${fmtNum(it.lo)} 到 ${fmtNum(it.hi)}）${it.n ? "，共" + it.n + "次" : ""}`);
     });
   }
 
@@ -333,7 +342,7 @@
     opts.items.forEach((it) => {
       const part = html("div", "seg " + it.status, null, bar);
       part.style.flex = String(it.value);
-      part.title = `${it.label}: ${it.value} of ${total}`;
+      part.title = say(`${it.label}: ${it.value} of ${total}`, `${it.label}：${total}次中的${it.value}次`);
       if (it.value / total > 0.12) part.textContent = Math.round((it.value / total) * 100) + "%";
     });
     const lg = html("div", "legend", null, el);
@@ -344,5 +353,5 @@
     });
   }
 
-  window.Charts = { line, bars, spark, intervals, diverging, segments, fmtDay, fmtDayLong, fmtNum };
+  window.Charts = { line, bars, spark, intervals, diverging, segments, fmtDay, fmtDayLong, fmtNum, setLanguage };
 })();

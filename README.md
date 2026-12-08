@@ -18,7 +18,7 @@ A private, local-first dashboard that combines **Apple Watch / Apple Health** da
 | A new person: analyses unlock as data arrives | Doctor report on screen |
 | ![Doctor report PDF](docs/screenshots/report-pdf.png) | ![Goals](docs/screenshots/goals.png) |
 | Doctor report PDF, page 1 (always the same layout) | Goals: how many days each was hit |
-| ![Editing goals](docs/screenshots/goals-edit.png) | |
+| ![Editing goals](docs/screenshots/goals-edit.png) | ![In Chinese, with an explanation open](docs/screenshots/chinese.png) |
 | Changing goals, with a live "would have been hit" preview | |
 | ![Data](docs/screenshots/data.png) | ![People](docs/screenshots/people.png) |
 | Upload, manual entry with tags, BP log | One dashboard per person |
@@ -103,6 +103,14 @@ by `healthdash/report.py`, and the same data always gives a byte-for-byte identi
 | 2+ | 6. Blood pressure log | Every reading from the last 30 days, with pulse and notes |
 
 Anything missing shows "–" instead of moving things around.
+
+**English and Chinese:** an **English | 中文** switch at the top of every dashboard (and the published site)
+switches all the cards, goals, charts and insights between English and Simplified Chinese. The translations were
+written by hand. The doctor report and PDF stay in English for the doctor.
+
+**Explanations:** every card, goal, chart and insight has a small **?**. Hovering over it on a computer, or tapping it
+on a phone, shows what the number means in plain words (in the chosen language). Edit them in
+`healthdash/explanations.py`.
 
 **Editing the code:** the Python is written in a plain style (functions, lists and dictionaries; no classes) with
 comments in everyday English. Start with [docs/CODE_GUIDE.md](docs/CODE_GUIDE.md). To add an analysis, see

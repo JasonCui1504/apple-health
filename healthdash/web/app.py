@@ -18,6 +18,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus
 
+import pandas as pd
+
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -36,6 +38,20 @@ from healthdash.report import build_report, make_pdf
 
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=HERE / "templates")
+
+
+def english(text):
+    """
+    The pages on this Mac (Data, Profile, Goals, Publish) are in English.
+    Text that comes in both languages is a dictionary {"en": ..., "zh": ...}; this picks the English.
+    Used in templates as {{ something|english }}.
+    """
+    if isinstance(text, dict):
+        return text.get("en", "")
+    return text
+
+
+templates.env.filters["english"] = english
 
 # What happened the last few times we published (shown on the Publish page).
 PUBLISH_LOG = []
@@ -149,13 +165,18 @@ def data_page(request: Request, person_id: int, job: str = "", error: str = "", 
     readings = load_readings(person_id).sort_values("ts", ascending=False)
     rows = []
     for reading in readings.head(200).to_dict("records"):
-        pulse = reading["pulse"]
+        pulse = None
+        if not pd.isna(reading["pulse"]):   # isna = "is missing"
+            pulse = round(reading["pulse"])
+        note = ""
+        if isinstance(reading["note"], str):
+            note = reading["note"]
         rows.append({
             "id": int(reading["id"]), "ts": reading["ts"],
             "sys": round(reading["systolic"]), "dia": round(reading["diastolic"]),
-            "pulse": None if pulse is None or pulse != pulse else round(pulse),
+            "pulse": pulse,
             "tags": json.loads(reading["tags"] or "[]"),
-            "note": reading["note"] if isinstance(reading["note"], str) else "",
+            "note": note,
             "source": reading["source"] or "",
         })
     uploads = db.query("SELECT * FROM uploads WHERE person_id = ? ORDER BY uploaded_at DESC LIMIT 15",

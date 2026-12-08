@@ -18,7 +18,7 @@
     {% if o.has_data %}
     <div class="mini-stats">
       {% for c in o.cards %}
-      <div><div class="l">{{ c.label }}</div><div class="v">{{ c.value }} <span class="muted" style="font-size:12px;font-weight:400">{{ c.unit }}</span></div></div>
+      <div><div class="l">{{ c.label|english }}</div><div class="v">{{ c.value|english }} <span class="muted" style="font-size:12px;font-weight:400">{{ c.unit|english }}</span></div></div>
       {% endfor %}
     </div>
     {% endif %}

@@ -17,7 +17,7 @@
   }
 
   async function open(pass, remember) {
-    btn.disabled = true; err.textContent = ""; btn.textContent = "Opening…";
+    btn.disabled = true; err.textContent = ""; btn.textContent = "Opening… · 正在打开…";
     try {
       const manifest = await (await fetch("data/manifest.json", { cache: "no-store" })).json();
       for (const f of manifest.files) {
@@ -33,13 +33,23 @@
         } catch (e) { /* wrong key for this file; try the next */ }
       }
       localStorage.removeItem(KEY);
-      err.textContent = "That passphrase didn't open a dashboard. Check it and try again.";
+      err.textContent = "That passphrase didn't open a dashboard. Check it and try again. · 密码不对，请检查后再试一次。";
     } catch (e) {
-      err.textContent = "Couldn't load the dashboard. Check your connection and try again.";
+      err.textContent = "Couldn't load the dashboard. Check your connection and try again. · 无法加载，请检查网络后再试。";
     } finally {
-      btn.disabled = false; btn.textContent = "Open";
+      btn.disabled = false; btn.textContent = "Open · 打开";
     }
   }
+
+  // Once a dashboard is open, the header and footer follow the English | 中文 switch.
+  window.HealthSite = {
+    translate() {
+      const t = window.HealthApp.t;
+      document.getElementById("lock").textContent = t("Lock", "锁定");
+      document.getElementById("foot-left").textContent = t("Read-only copy · updated when new data arrives", "只读副本 · 有新数据时更新");
+      document.getElementById("foot-right").textContent = t("Not medical advice", "不构成医疗建议");
+    },
+  };
 
   form.addEventListener("submit", (e) => { e.preventDefault(); open(document.getElementById("pass").value, document.getElementById("remember").checked); });
   const saved = localStorage.getItem(KEY);
