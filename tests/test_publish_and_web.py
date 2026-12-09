@@ -19,7 +19,9 @@ def test_website_is_locked_and_only_opens_with_the_right_passphrase(home, export
     files = json.loads((tmp_path / "site/data/manifest.json").read_text())["files"]
     assert len(files) == 1
     raw = (tmp_path / "site/data" / files[0]).read_text()
-    assert "Dad" not in raw and "systolic" not in raw   # only scrambled data
+    # Only scrambled data. (Look for the words with quotes around them: scrambled text never has
+    # quotes, but it can contain the letters D-a-d by chance.)
+    assert '"Dad"' not in raw and '"systolic"' not in raw
     blob = json.loads(raw)
     unlocked = decrypt(blob, "correct horse battery staple")
     assert unlocked["person"]["name"] == "Dad"
