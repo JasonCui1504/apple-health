@@ -3,7 +3,7 @@ PY ?= python3
 VENV := .venv
 BIN := $(VENV)/bin
 
-.PHONY: setup run demo demo-run test publish deploy launchagent
+.PHONY: setup run demo demo-run test publish deploy launchagent app
 
 setup:            ## create the virtualenv and install everything
 	$(PY) -m venv $(VENV)
@@ -30,3 +30,6 @@ deploy: publish   ## publish, then push the site to Vercel (see README)
 
 launchagent:      ## start the dashboard automatically when you log in (macOS)
 	./scripts/install_launchagent.sh
+
+app:              ## make HealthDash.app (double-click to open your side; macOS)
+	./scripts/make_mac_app.sh
