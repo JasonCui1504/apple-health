@@ -50,6 +50,11 @@ make demo-run     # optional: explore with synthetic Dad + Mom data
 make run          # the real thing, using ~/HealthDash
 ```
 
+**Make it an app:** `make app` puts **HealthDash** in your Applications folder (green heartbeat icon). Double-click it,
+or press Cmd+Space and type HealthDash, and your side of the dashboard opens in the browser. It starts the dashboard
+if it isn't running yet. Drag it to the Dock to keep it one click away. For always-on instead (also needed for the
+automatic import folder), run `make launchagent` once; the app still works as the shortcut.
+
 Then in the browser: **Add a person → Data → upload `export.zip`.**
 
 ### Getting the data in
