@@ -31,7 +31,8 @@ def test_website_is_locked_and_only_opens_with_the_right_passphrase(home, export
         raise AssertionError("opened with the wrong passphrase")
     except Exception as error:
         assert "InvalidTag" in type(error).__name__
-    for name in ["index.html", "static/app.js", "static/site.js", "robots.txt", "vercel.json", "_headers"]:
+    for name in ["index.html", "static/app.js", "static/site.js", "static/apple-touch-icon.png",
+                 "static/manifest.json", "robots.txt", "vercel.json", "_headers"]:
         assert (tmp_path / "site" / name).exists()
 
 

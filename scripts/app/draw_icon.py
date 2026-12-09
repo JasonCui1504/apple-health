@@ -1,6 +1,13 @@
 """
-Draws scripts/app/icon.png, the HealthDash app icon: a heartbeat line on a dark green square.
+Draws the HealthDash icons: a heartbeat line on a dark green square.
+
+    scripts/app/icon.png                        the Mac app (rounded square with space around it)
+    healthdash/web/static/apple-touch-icon.png  Safari "Add to Dock" and the iPhone home screen
+    healthdash/web/static/icon-512.png          the same, bigger, for the web app manifest
+
+The web icons are plain full squares: Safari and the iPhone round the corners themselves.
 Run it again after changing a color:  python scripts/app/draw_icon.py
+(If you change the colors, change them in healthdash/web/static/favicon.svg too.)
 """
 
 from pathlib import Path
@@ -10,8 +17,11 @@ from PIL import Image, ImageDraw
 LINE_COLOR = (124, 176, 141)      # muted sage green, like the other icons in the Dock
 TOP_COLOR = (27, 38, 31)          # the background fades from this at the top...
 BOTTOM_COLOR = (16, 21, 18)       # ...to this at the bottom
-SIZE = 1024
-SCALE = 4                         # draw 4 times bigger, then shrink, for smooth edges
+DRAW_SIZE = 4096                  # draw big, then shrink, for smooth edges
+
+# The heartbeat line, on a 1024 x 1024 grid.
+LINE_POINTS = [(250, 540), (400, 540), (450, 430), (520, 690), (590, 330), (650, 540), (775, 540)]
+LINE_WIDTH = 38
 
 
 def mix(color_a, color_b, amount):
@@ -22,34 +32,50 @@ def mix(color_a, color_b, amount):
     return tuple(result)
 
 
-def draw_icon(path):
-    big = SIZE * SCALE
-    margin = 100 * SCALE          # macOS icons leave space around the square
-    corner = 185 * SCALE
+def draw_icon(rounded_with_margin):
+    """Returns the icon as a DRAW_SIZE picture. rounded_with_margin: the Mac app's shape."""
+    big = DRAW_SIZE
+    scale = big / 1024
 
-    # The background: a top-to-bottom fade, cut to a rounded square.
+    # The background: a top-to-bottom fade.
     fade = Image.new("RGB", (big, big))
     fade_drawing = ImageDraw.Draw(fade)
     for y in range(big):
         fade_drawing.line([(0, y), (big, y)], fill=mix(TOP_COLOR, BOTTOM_COLOR, y / big))
-    shape = Image.new("L", (big, big), 0)
-    ImageDraw.Draw(shape).rounded_rectangle([margin, margin, big - margin, big - margin], radius=corner, fill=255)
-    icon = Image.new("RGBA", (big, big), (0, 0, 0, 0))
-    icon.paste(fade, (0, 0), shape)
 
-    # The heartbeat line, with round ends.
+    if rounded_with_margin:
+        # macOS app icons are a rounded square with empty space around it.
+        margin = 100 * scale
+        shape = Image.new("L", (big, big), 0)
+        ImageDraw.Draw(shape).rounded_rectangle([margin, margin, big - margin, big - margin],
+                                                radius=185 * scale, fill=255)
+        icon = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+        icon.paste(fade, (0, 0), shape)
+        line_scale = scale
+        line_shift = 0
+    else:
+        # Web icons fill the whole square, and the line is drawn a bit bigger to fill it.
+        icon = fade.convert("RGBA")
+        line_scale = scale * 1.15
+        line_shift = (big - 1024 * line_scale) / 2   # keeps the bigger line centered
+
     points = []
-    for x, y in [(250, 540), (400, 540), (450, 430), (520, 690), (590, 330), (650, 540), (775, 540)]:
-        points.append((x * SCALE, y * SCALE))
+    for x, y in LINE_POINTS:
+        points.append((x * line_scale + line_shift, y * line_scale + line_shift))
     drawing = ImageDraw.Draw(icon)
-    width = 38 * SCALE
+    width = round(LINE_WIDTH * line_scale)
     drawing.line(points, fill=LINE_COLOR, width=width, joint="curve")
     radius = width // 2
-    for x, y in [points[0], points[-1]]:
+    for x, y in [points[0], points[-1]]:   # round ends
         drawing.ellipse([x - radius, y - radius, x + radius, y + radius], fill=LINE_COLOR)
-
-    icon.resize((SIZE, SIZE), Image.LANCZOS).save(path)
+    return icon
 
 
 if __name__ == "__main__":
-    draw_icon(Path(__file__).parent / "icon.png")
+    repo = Path(__file__).parent.parent.parent
+    static = repo / "healthdash" / "web" / "static"
+    draw_icon(True).resize((1024, 1024), Image.LANCZOS).save(repo / "scripts" / "app" / "icon.png")
+    web_icon = draw_icon(False).convert("RGB")   # no see-through parts: iPhones would show them black
+    web_icon.resize((180, 180), Image.LANCZOS).save(static / "apple-touch-icon.png")
+    web_icon.resize((512, 512), Image.LANCZOS).save(static / "icon-512.png")
+    print("Drew the icons.")

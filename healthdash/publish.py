@@ -98,7 +98,8 @@ def build_site(out=None):
     shutil.rmtree(building, ignore_errors=True)
     (building / "data").mkdir(parents=True)
     (building / "static").mkdir()
-    for name in ["app.js", "charts.js", "site.js", "style.css", "favicon.svg"]:
+    for name in ["app.js", "charts.js", "site.js", "style.css", "favicon.svg", "apple-touch-icon.png", "icon-512.png",
+                 "manifest.json"]:
         shutil.copy(STATIC / name, building / "static" / name)
     shutil.copy(TEMPLATES / "site_index.html", building / "index.html")
 
