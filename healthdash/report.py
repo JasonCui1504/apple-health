@@ -1,14 +1,16 @@
 """
 The doctor report.
 
-It always has the same six sections, in the same order, with the same rows. A row
+It always has the same eight sections, in the same order, with the same rows. A row
 with no data shows "–" instead of disappearing, so every report looks the same:
 
     Page 1   1. Home blood pressure          (fixed table: last 30 days vs last 90 days)
              2. Blood pressure, last 90 days (chart with fixed axes, 60–180 mmHg)
              3. Heart and fitness            4. Sleep and activity   (side by side)
-             5. Patterns to discuss          (at most 5, blood pressure and heart only)
-    Page 2+  6. Blood pressure log, last 30 days (every reading)
+    Page 2   5. Patterns to discuss          (at most 5, the clearest findings)
+             6. Blood pressure month by month (the last 6 calendar months)
+             7. Everything checked           (every blood pressure and heart analysis, always all 14)
+    Page 3+  8. Blood pressure log, last 30 days (every reading)
 
 build_report(data, insights) collects the numbers (a plain dictionary).
 make_pdf(report) draws the PDF. The on-screen preview draws the same dictionary.
@@ -35,7 +37,8 @@ from healthdash.analysis import bp_category, clock_time, hours_and_minutes, rece
 KG_TO_LB = 2.20462
 MISSING = "–"
 MAX_PATTERNS = 5
-PATTERN_CATEGORIES = ["bp", "links", "heart"]
+PATTERN_CATEGORIES = ["bp", "links", "heart"]   # also the analyses listed in "Everything checked"
+MONTHS_SHOWN = 6
 TAG_WORDS = {"meds": "took meds", "coffee": "coffee", "alcohol": "alcohol last night", "stress": "stressed",
              "exercise": "just exercised", "poor_sleep": "slept badly", "salty": "salty meal", "unwell": "unwell"}
 
@@ -80,7 +83,15 @@ def build_report(data, insights):
              "side_by_side": True},
             # Page 2 always starts here, so page 1 is always the same four blocks of numbers.
             {"title": "5. Patterns to discuss", "kind": "list", "items": patterns(insights), "new_page": True},
-            {"title": "6. Blood pressure log, last 30 days", "kind": "table", "table": reading_log(data, start_30)},
+            {"title": "6. Blood pressure month by month", "kind": "table", "table": months_table(data),
+             "note": "Morning and evening columns show the average, with the number of sittings in brackets."},
+            {"title": "7. Everything checked", "kind": "table", "table": findings_table(insights),
+             "note": ("Every analysis is listed every time, in the same order. \"No clear pattern yet\" means the "
+                      "data so far shows no reliable difference; it is not proof that there is none. "
+                      "These are patterns in one person's data, not causes.")},
+            # The log gets its own page(s), so page 2 always holds the same three sections.
+            {"title": "8. Blood pressure log, last 30 days", "kind": "table", "table": reading_log(data, start_30),
+             "new_page": True, "is_log": True},
         ],
         "footer": "Summarized from an Apple Watch and a home blood pressure monitor. Shows patterns, not a diagnosis.",
     }
@@ -235,6 +246,63 @@ def patterns(insights):
     return items
 
 
+def months_table(data):
+    """Blood pressure for each of the last 6 calendar months, oldest first (6 rows every time)."""
+    sittings = data["sittings"]
+    this_month = data["today"].replace(day=1)
+    rows = []
+    for months_back in range(MONTHS_SHOWN - 1, -1, -1):   # 5, 4, 3, 2, 1, 0 months ago
+        first_day = this_month - pd.DateOffset(months=months_back)
+        next_month = first_day + pd.DateOffset(months=1)
+        if len(sittings):
+            in_month = sittings[(sittings["day"] >= first_day) & (sittings["day"] < next_month)]
+        else:
+            in_month = sittings
+        label = first_day.strftime("%B %Y")
+        if months_back == 0:
+            label = label + " (so far)"
+        rows.append([label, count_sittings(in_month), average_bp(in_month), period_average(in_month, "morning"),
+                     period_average(in_month, "evening"), count_high(in_month)])
+    return {"columns": ["Month", "Sittings (readings)", "Average", "Morning", "Evening", "At or above 130/80"],
+            "rows": rows, "widths": [0.19, 0.15, 0.12, 0.15, 0.15, 0.24]}
+
+
+def findings_table(insights):
+    """One row for every blood pressure, lifestyle-link and heart analysis (the same 14 rows every time)."""
+    rows = []
+    for insight in insights:
+        if insight["category"] not in PATTERN_CATEGORIES:
+            continue
+        rows.append([insight["title"]["en"], what_it_shows(insight), how_sure(insight)])
+    return {"columns": ["Question", "What the data shows", "How sure"], "rows": rows,
+            "widths": [0.25, 0.57, 0.18]}
+
+
+def what_it_shows(insight):
+    if insight["status"] == "ready":
+        return insight["headline"]["en"]
+    if insight["status"] == "needs_setup":
+        # Only medication timing can need setting up: it needs the usual time of each dose.
+        return "Not checked: no medication times recorded."
+    # Still collecting data.
+    unit = insight["unit"]["en"]
+    if unit == "of each":
+        unit = "sittings in each group"
+    return "Waiting for more data ({} of {} {}).".format(insight["have"], insight["need"], unit)
+
+
+def how_sure(insight):
+    if insight["status"] != "ready":
+        return MISSING
+    if insight["confidence"] == "clear":
+        return "Clear pattern"
+    if insight["confidence"] == "likely":
+        return "Likely pattern"
+    if insight["confidence"] == "unclear":
+        return "No clear pattern yet"
+    return "Measured"   # a plain measurement (like an average), not a comparison
+
+
 def reading_log(data, start):
     readings = data["readings"]
     rows = []
@@ -347,7 +415,7 @@ def make_pdf(report):
 def draw_section(section, width, keep_together=True):
     parts = [Paragraph(pdf_text(section["title"]), HEADING), heading_rule(width)]
     if section["kind"] == "table":
-        parts.append(draw_table(section["table"], width, is_log=section["title"].startswith("6.")))
+        parts.append(draw_table(section["table"], width, is_log=section.get("is_log", False)))
     elif section["kind"] == "chart":
         parts.append(draw_chart(section["chart"], width))
     elif section["kind"] == "list":
@@ -357,7 +425,7 @@ def draw_section(section, width, keep_together=True):
     if section.get("note"):
         parts.append(Spacer(1, 4))
         parts.append(Paragraph(pdf_text(section["note"]), SMALL))
-    if not keep_together or section["title"].startswith("6."):
+    if not keep_together or section.get("is_log"):
         return parts  # the log may run over several pages; let it split
     return [KeepTogether(parts)]   # otherwise never split a section across two pages
 
@@ -391,7 +459,11 @@ def draw_table(table, width, is_log=False):
             cells.append(Paragraph(pdf_text(str(value)), CELL))
         rows.append(cells)
 
-    if is_log:
+    if "widths" in table:   # the table says how wide each column is (as parts of the full width)
+        column_widths = []
+        for part in table["widths"]:
+            column_widths.append(width * part)
+    elif is_log:
         column_widths = [width * 0.16, width * 0.12, width * 0.16, width * 0.09, width * 0.47]
     elif len(table["columns"]) == 3 and width < CONTENT_WIDTH:
         column_widths = [width * 0.46, width * 0.27, width * 0.27]

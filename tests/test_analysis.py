@@ -53,7 +53,7 @@ def test_every_insight_copes_with_no_data():
         assert result["status"] in ["collecting", "needs_setup"]
     # The report still has every section, with dashes where data is missing.
     report = build_report(data, results)
-    assert len(report["sections"]) == 6
+    assert len(report["sections"]) == 8
     assert make_pdf(report).startswith(b"%PDF")
 
 
@@ -76,8 +76,10 @@ def test_report_has_fixed_sections_and_identical_pdf(home, export_zip):
     data = load_person_data(dad)
     report = build_report(data, run_all_insights(data))
     titles = [section["title"] for section in report["sections"]]
-    assert titles[0] == "1. Home blood pressure" and len(titles) == 6
+    assert titles[0] == "1. Home blood pressure" and len(titles) == 8
     assert len(report["sections"][0]["table"]["rows"]) == 8   # the same 8 rows every time
+    assert len(report["sections"][5]["table"]["rows"]) == 6   # 6 months, every time
+    assert len(report["sections"][6]["table"]["rows"]) == 14  # every blood pressure and heart analysis
 
     # Same data -> byte-for-byte the same PDF, even when built again from scratch.
     first = make_pdf(report)

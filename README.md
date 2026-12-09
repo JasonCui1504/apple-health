@@ -20,6 +20,8 @@ A private, local-first dashboard that combines **Apple Watch / Apple Health** da
 | Doctor report PDF, page 1 (always the same layout) | Goals: how many days each was hit |
 | ![Editing goals](docs/screenshots/goals-edit.png) | ![In Chinese, with an explanation open](docs/screenshots/chinese.png) |
 | Changing goals, with a live "would have been hit" preview | In Chinese, with a "?" explanation open |
+| ![Doctor report PDF, page 2](docs/screenshots/report-pdf-page2.png) | |
+| Doctor report PDF, page 2: month by month and everything checked | |
 | ![Data](docs/screenshots/data.png) | ![People](docs/screenshots/people.png) |
 | Upload, manual entry with tags, BP log | One dashboard per person |
 | ![Unlock](docs/screenshots/unlock.png) | ![Phone](docs/screenshots/phone.png) |
@@ -105,7 +107,9 @@ by `healthdash/report.py`, and the same data always gives a byte-for-byte identi
 | 1 | 3. Heart and fitness | Resting HR, HRV, walking HR, VO₂ max, blood oxygen, breathing rate |
 | 1 | 4. Sleep and activity | Sleep, deep sleep, bedtime, steps, exercise per week, weight |
 | 2 | 5. Patterns to discuss | Up to 5 findings rated *clear* or *likely* (blood pressure, links, heart) |
-| 2+ | 6. Blood pressure log | Every reading from the last 30 days, with pulse and notes |
+| 2 | 6. Blood pressure month by month | The last 6 calendar months: sittings, average, morning, evening, share at or above 130/80 |
+| 2 | 7. Everything checked | All 14 blood pressure, lifestyle-link and heart analyses, always in the same order: what each found and how sure it is (or how much more data it needs) |
+| 3+ | 8. Blood pressure log | Every reading from the last 30 days, with pulse and notes |
 
 Anything missing shows "–" instead of moving things around.
 
