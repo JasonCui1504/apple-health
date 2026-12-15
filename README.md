@@ -144,6 +144,7 @@ yet, so new analyses work on old imports.
    folder), new or deleted reading, goal or passphrase change then republishes the site within about a minute. A burst of changes
    publishes once. The last result shows at the top of the Publish page and in `~/HealthDash/healthdash.log`.
    HealthDash has to be running for this, so run `make launchagent` once to keep it running whenever you're logged in.
+   After `git pull`, run `make restart` so the running copy picks up the new code.
 
 The site sends `noindex`, `no-store` and a strict Content-Security-Policy (`vercel.json`, plus `_headers` for
 Cloudflare Pages/Netlify). The site lists no names: whichever dashboard the passphrase opens is the one shown.

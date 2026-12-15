@@ -144,18 +144,36 @@ def deploy_command():
 def path_for_commands():
     """
     When HealthDash runs in the background (at login, or from the Dock app), macOS gives it a
-    bare list of places to look for programs, without Homebrew or npm. Add the usual ones so a
-    plain `vercel ...` is found.
+    bare list of places to look for programs, without Homebrew, npm or nvm. Add the usual
+    places, and the ones your own Terminal uses, so a plain `vercel ...` is found.
     """
     home = Path.home()
     places = os.environ.get("PATH", "").split(os.pathsep)
     extra = ["/opt/homebrew/bin", "/usr/local/bin", str(home / ".npm-global/bin"), str(home / ".volta/bin"),
              str(home / ".local/bin"), str(home / "Library/pnpm"), str(home / ".bun/bin")]
     extra += sorted(glob.glob(str(home / ".nvm/versions/node/*/bin")), reverse=True)
+    extra += terminal_path()
     for place in extra:
-        if place not in places:
+        if place and place not in places:
             places.append(place)
     return os.pathsep.join(places)
+
+
+TERMINAL_PATH = []
+
+
+def terminal_path():
+    """The places your Terminal looks for programs (asked once, from your login shell)."""
+    if not TERMINAL_PATH:
+        shell = os.environ.get("SHELL") or "/bin/zsh"
+        try:
+            finished = subprocess.run([shell, "-ilc", "echo HEALTHDASH-PATH:$PATH:END"], capture_output=True,
+                                      text=True, timeout=15, stdin=subprocess.DEVNULL)
+            found = finished.stdout.split("HEALTHDASH-PATH:")[1].split(":END")[0]
+            TERMINAL_PATH.extend(found.split(os.pathsep))
+        except (OSError, IndexError, subprocess.TimeoutExpired):
+            TERMINAL_PATH.append("")   # couldn't ask; don't try again
+    return TERMINAL_PATH
 
 
 def publish_and_deploy(deploy=True, automatic=False):
@@ -171,6 +189,12 @@ def publish_and_deploy(deploy=True, automatic=False):
                                           text=True, timeout=600, env=environment)
                 output = (finished.stdout + finished.stderr)[-3000:]
                 result["deploy"] = {"ok": finished.returncode == 0, "output": output}
+            except FileNotFoundError:
+                program = shlex.split(command)[0]
+                result["deploy"] = {"ok": False, "output": (
+                    "Couldn't find the program '" + program + "'. In Terminal, run:  which " + program + "\n"
+                    "then put the full path it prints at the start of the deploy command, for example:\n"
+                    "  /opt/homebrew/bin/" + program + " deploy --prod --yes")}
             except (OSError, subprocess.TimeoutExpired) as error:
                 result["deploy"] = {"ok": False, "output": str(error)}
         result["at"] = datetime.now().strftime("%b %-d, %-I:%M %p")

@@ -149,3 +149,13 @@ def test_new_data_publishes_by_itself_once_things_go_quiet(home, monkeypatch):
     assert result["deploy"]["ok"] and "deployed deploy --prod --yes" in result["deploy"]["output"]
     assert (home / "site/.vercel").is_dir()
     assert "Automatically built" in client.get("/publish").text
+
+
+def test_a_missing_deploy_program_says_how_to_fix_it(home):
+    from healthdash import settings
+    from healthdash.web import app as web
+
+    db.add_person("Dad", publish_passphrase="correct horse battery staple")
+    settings.save({"deploy_command": "no-such-program-here deploy"})
+    output = web.publish_and_deploy()["deploy"]["output"]
+    assert "which no-such-program-here" in output
