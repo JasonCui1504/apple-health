@@ -146,6 +146,9 @@ The site sends `noindex`, `no-store` and a strict Content-Security-Policy (`verc
 Cloudflare Pages/Netlify). The site lists no names: whichever dashboard the passphrase opens is the one shown.
 *Remember on this device* stores the passphrase in that browser only.
 
+**If a passphrase doesn't work on the site:** use *Publish → Test a passphrase*. It says whether the passphrase
+is a typo, or right but newer than the site (then Build and deploy again). *Profile → Show* reveals the saved one.
+
 **Strength:** the site is only as strong as the passphrase. Anyone can download the encrypted files and guess
 offline, so use the random 6-word suggestion (~51 bits, with 600k PBKDF2 rounds per guess), not something memorable.
 For a login in front of it as well, put the site behind Cloudflare Access (needs jascui.com DNS on Cloudflare).

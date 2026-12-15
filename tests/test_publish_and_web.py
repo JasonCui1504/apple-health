@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from healthdash import db
 from healthdash.importer import check_inboxes_once, import_file
-from healthdash.publish import build_site, decrypt, suggest_passphrase
+from healthdash.publish import build_site, check_passphrase, decrypt, suggest_passphrase
 from healthdash.web.app import create_app
 
 
@@ -87,3 +87,29 @@ def test_inbox_waits_for_files_to_finish_arriving(home, export_zip, tmp_path):
     assert check_inboxes_once(sizes) == ["export.zip"]
     assert not (inbox / "export.zip").exists() and list((inbox / "imported").iterdir())
     assert db.query_value("SELECT count(*) FROM samples WHERE person_id = ?", [dad]) > 0
+
+
+def test_rebuilding_keeps_the_vercel_link(home, tmp_path):
+    db.add_person("Dad", publish_passphrase="correct horse battery staple")
+    build_site(tmp_path / "site")
+    (tmp_path / "site/.vercel").mkdir()
+    (tmp_path / "site/.vercel/project.json").write_text('{"projectId": "x"}')
+    build_site(tmp_path / "site")
+    assert (tmp_path / "site/.vercel/project.json").read_text() == '{"projectId": "x"}'
+
+
+def test_testing_a_passphrase_explains_why_it_does_not_open(home):
+    client = TestClient(create_app(watch_inboxes=False))
+    dad = db.add_person("Dad", publish_passphrase="correct horse battery staple")
+    build_site()
+    assert check_passphrase("  correct horse battery staple ") == "Dad"
+    assert check_passphrase("correct horse battery stapel") is None
+
+    page = client.post("/publish/check", data={"passphrase": "correct horse battery staple"}).text
+    assert "Opens Dad&#39;s dashboard" in page or "Opens Dad's dashboard" in page
+    assert "Doesn" in client.post("/publish/check", data={"passphrase": "typo typo typo typo"}).text
+
+    # Change the passphrase without rebuilding: the test says the site is out of date.
+    client.post("/p/" + str(dad) + "/profile", data={"name": "Dad", "publish_passphrase": "a brand new passphrase"})
+    page = client.post("/publish/check", data={"passphrase": "a brand new passphrase"}).text
+    assert "built before it was set" in page

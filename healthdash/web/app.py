@@ -271,9 +271,10 @@ async def save_goals(request: Request, person_id: int):
 # ---------------------------------------------------------------------------------
 # Profile
 # ---------------------------------------------------------------------------------
-def profile_page(request: Request, person_id: int, saved: int = 0):
+def profile_page(request: Request, person_id: int, saved: int = 0, passphrase_changed: int = 0):
     person = person_or_404(person_id)
-    return show_page(request, "profile.html", person=person, saved=saved, active="profile",
+    return show_page(request, "profile.html", person=person, saved=saved, passphrase_changed=passphrase_changed,
+                     auto_publish=settings.load()["auto_publish"], active="profile",
                      suggestion=publish.suggest_passphrase(),
                      pass_problem=publish.passphrase_problem(person.get("publish_passphrase")))
 
@@ -293,9 +294,14 @@ def save_profile(person_id: int, name: str = Form(...), birth_year: str = Form("
     if sex not in ["male", "female"]:
         sex = None
 
+    old_passphrase = person_or_404(person_id).get("publish_passphrase")
+    new_passphrase = publish_passphrase.strip() or None
     db.update_person(person_id, name=name.strip()[:60] or "Unnamed", birth_year=year, sex=sex,
                      inbox_dir=inbox_dir.strip() or None,
-                     publish_passphrase=publish_passphrase.strip() or None, medications=medications)
+                     publish_passphrase=new_passphrase, medications=medications)
+    if new_passphrase != old_passphrase:
+        after_data_changes(person_id)   # the website still has the old passphrase until it's rebuilt
+        return go_to("/p/" + str(person_id) + "/profile?saved=1&passphrase_changed=1")
     return go_to("/p/" + str(person_id) + "/profile?saved=1")
 
 
@@ -310,14 +316,33 @@ def delete_person(person_id: int, confirm: str = Form("")):
 # ---------------------------------------------------------------------------------
 # Publishing
 # ---------------------------------------------------------------------------------
-def publish_page(request: Request, done: int = 0):
+def publish_page(request: Request, done: int = 0, check=None):
     status = []
     for person in db.get_people():
         status.append({"name": person["name"], "id": person["id"],
                        "problem": publish.passphrase_problem(person.get("publish_passphrase"))})
     last = PUBLISH_LOG[-1] if PUBLISH_LOG else None
+    manifest = config.site_dir() / "data" / "manifest.json"
+    built_at = None
+    if manifest.exists():
+        built_at = datetime.fromtimestamp(manifest.stat().st_mtime).strftime("%b %-d, %-I:%M %p")
     return show_page(request, "publish.html", status=status, settings=settings.load(), log=last, done=done,
-                     site_dir=str(config.site_dir()), active="publish")
+                     site_dir=str(config.site_dir()), built_at=built_at, check=check, active="publish")
+
+
+def check_passphrase(request: Request, passphrase: str = Form("")):
+    """
+    "Test a passphrase" on the Publish page: says whose dashboard it opens in the site
+    that was last built, and whose profile it matches now. If those differ, the site is
+    out of date (or the passphrase has a typo).
+    """
+    typed = passphrase.strip()
+    profile_match = None
+    for person in db.get_people():
+        if typed and person.get("publish_passphrase") == typed:
+            profile_match = person["name"]
+    check = {"opens": publish.check_passphrase(typed), "profile": profile_match}
+    return publish_page(request, check=check)
 
 
 def publish_now(deploy: str = Form("")):
@@ -358,6 +383,7 @@ ROUTES = [
     ("GET", "/publish", publish_page, PAGE),
     ("POST", "/publish", publish_now, None),
     ("POST", "/publish/settings", save_publish_settings, None),
+    ("POST", "/publish/check", check_passphrase, PAGE),
 ]
 
 

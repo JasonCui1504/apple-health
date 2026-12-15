@@ -51,7 +51,7 @@
     },
   };
 
-  form.addEventListener("submit", (e) => { e.preventDefault(); open(document.getElementById("pass").value, document.getElementById("remember").checked); });
+  form.addEventListener("submit", (e) => { e.preventDefault(); open(document.getElementById("pass").value.trim(), document.getElementById("remember").checked); });
   const saved = localStorage.getItem(KEY);
   if (saved) open(saved, true);
 })();

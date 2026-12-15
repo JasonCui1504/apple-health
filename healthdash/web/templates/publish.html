@@ -34,5 +34,25 @@
     </form>
   </section>
 </div>
+<section class="panel" id="test" style="margin-top:18px">
+  <h2>Test a passphrase</h2>
+  <p class="hint">If a passphrase doesn't open a dashboard on the website, type it here exactly as it was typed there. This checks it against the site last built on this Mac{% if built_at %} ({{ built_at }}){% endif %} and against each profile.</p>
+  <form method="post" action="/publish/check#test" style="display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end">
+    <div class="field" style="flex:1; min-width:260px; margin:0"><label for="check_passphrase">Passphrase</label>
+      <input type="text" id="check_passphrase" name="passphrase" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
+    <button class="btn" type="submit">Test</button>
+  </form>
+  {% if check %}
+  {% if check.opens and check.opens == check.profile %}
+  <div class="flash ok" role="status" style="margin-top:14px"><span class="icon">●</span>Opens {{ check.opens }}'s dashboard. If it still doesn't work on the website, that copy is older than this one: click <b>Build{{ ' and deploy' if settings.deploy_command }}</b>{% if not settings.deploy_command %}, then deploy{% endif %}.</div>
+  {% elif check.opens %}
+  <div class="flash err" role="status" style="margin-top:14px"><span class="icon">▲</span>Opens {{ check.opens }}'s dashboard in the last build, but it's no longer {{ check.opens }}'s passphrase in the profile. Click <b>Build{{ ' and deploy' if settings.deploy_command }}</b> to bring the site up to date.</div>
+  {% elif check.profile %}
+  <div class="flash err" role="status" style="margin-top:14px"><span class="icon">▲</span>This is {{ check.profile }}'s passphrase, but the site was built before it was set. Click <b>Build{{ ' and deploy' if settings.deploy_command }}</b>{% if not settings.deploy_command %}, then deploy{% endif %}, and it will work.</div>
+  {% else %}
+  <div class="flash err" role="status" style="margin-top:14px"><span class="icon">▲</span>Doesn't match anyone's passphrase. It's probably a typo: open the person's <b>Profile</b>, click <b>Show</b> next to the passphrase, and compare letter by letter.</div>
+  {% endif %}
+  {% endif %}
+</section>
 {% if log and log.deploy %}<section class="panel" style="margin-top:18px"><h2>Deploy output</h2><pre>{{ log.deploy.output }}</pre></section>{% endif %}
 {% endblock %}
