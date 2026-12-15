@@ -33,6 +33,9 @@ STATIC = HERE / "web" / "static"
 TEMPLATES = HERE / "web" / "templates"
 WORDS = HERE / "data" / "words.txt"
 
+# Folders in the site folder that a rebuild must not delete: they say which website to deploy to.
+KEEP_FOLDERS = [".vercel", ".netlify"]
+
 # Security headers for the website (stop search engines, caching, and outside scripts).
 HEADERS = {
     "X-Robots-Tag": "noindex, nofollow",
@@ -132,7 +135,32 @@ def build_site(out=None):
         lines.append("  " + key + ": " + value)
     (building / "_headers").write_text("\n".join(lines) + "\n")
 
+    # Keep the folders that link this folder to the hosting service (made by `vercel link`
+    # or `netlify link`). Without them, the next deploy wouldn't know which website to update.
+    for link_folder in KEEP_FOLDERS:
+        if (out / link_folder).is_dir():
+            shutil.copytree(out / link_folder, building / link_folder)
+
     # Swap the new site in only once it's complete.
     shutil.rmtree(out, ignore_errors=True)
     building.rename(out)
     return {"out": str(out), "published": published, "skipped": skipped}
+
+
+def check_passphrase(passphrase, out=None):
+    """
+    Which dashboard does this passphrase open in the site that was last built?
+    Returns that person's name, or None if it opens none of them. Slow on purpose
+    (about half a second per person), just like on the website.
+    """
+    passphrase = passphrase.strip()
+    data = Path(out or config.site_dir()) / "data"
+    if not passphrase or not (data / "manifest.json").exists():
+        return None
+    for filename in json.loads((data / "manifest.json").read_text())["files"]:
+        blob = json.loads((data / filename).read_text())
+        try:
+            return decrypt(blob, passphrase)["person"]["name"]
+        except Exception:
+            continue   # wrong key for this file; try the next
+    return None

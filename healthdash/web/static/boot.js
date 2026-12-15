@@ -52,8 +52,15 @@
     update();
   });
   const sugg = document.getElementById("use-suggestion");
+  const showPass = document.getElementById("show-passphrase");
+  const showPassphrase = (visible) => {
+    document.getElementById("publish_passphrase").type = visible ? "text" : "password";
+    showPass.textContent = visible ? "Hide" : "Show";
+  };
+  if (showPass) showPass.addEventListener("click", () =>
+    showPassphrase(document.getElementById("publish_passphrase").type === "password"));
   if (sugg) sugg.addEventListener("click", () => {
-    const f = document.getElementById("publish_passphrase");
-    f.value = sugg.dataset.value; f.type = "text";
+    document.getElementById("publish_passphrase").value = sugg.dataset.value;
+    showPassphrase(true);
   });
 })();

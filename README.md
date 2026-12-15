@@ -139,12 +139,19 @@ yet, so new analyses work on old imports.
    vercel deploy --prod --yes
    ```
    In Vercel → project → Domains, add `health.jascui.com` (Vercel shows the DNS record to add if needed).
-4. Optional: in *Publish → Settings*, set the deploy command to `vercel deploy --prod --yes` and tick
-   *Rebuild and deploy automatically after every import*.
+4. Keep it up to date by itself: in *Publish → Settings*, tick *Rebuild and deploy automatically whenever data
+   changes*. Once the folder is linked (step 3), the deploy command fills itself in. Any import (upload or inbox
+   folder), new or deleted reading, goal or passphrase change then republishes the site within about a minute. A burst of changes
+   publishes once. The last result shows at the top of the Publish page and in `~/HealthDash/healthdash.log`.
+   HealthDash has to be running for this, so run `make launchagent` once to keep it running whenever you're logged in.
+   After `git pull`, run `make restart` so the running copy picks up the new code.
 
 The site sends `noindex`, `no-store` and a strict Content-Security-Policy (`vercel.json`, plus `_headers` for
 Cloudflare Pages/Netlify). The site lists no names: whichever dashboard the passphrase opens is the one shown.
 *Remember on this device* stores the passphrase in that browser only.
+
+**If a passphrase doesn't work on the site:** use *Publish → Test a passphrase*. It says whether the passphrase
+is a typo, or right but newer than the site (then Build and deploy again). *Profile → Show* reveals the saved one.
 
 **Strength:** the site is only as strong as the passphrase. Anyone can download the encrypted files and guess
 offline, so use the random 6-word suggestion (~51 bits, with 600k PBKDF2 rounds per guess), not something memorable.

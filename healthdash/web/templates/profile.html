@@ -3,7 +3,7 @@
 {% block main %}
 <section class="page-head"><div><h1>{{ person.name }}: profile</h1>
   <p class="meta">All optional. Each detail unlocks a little more analysis.</p></div></section>
-{% if saved %}<div class="flash ok" role="status"><span class="icon">●</span>Saved.</div>{% endif %}
+{% if saved %}<div class="flash ok" role="status"><span class="icon">●</span>Saved.{% if passphrase_changed %} The passphrase changed: {% if auto_publish %}the website will be rebuilt within a minute{% else %}<a href="/publish">Build and deploy</a> so the website uses it{% endif %}.{% endif %}</div>{% endif %}
 <form method="post" action="/p/{{ person.id }}/profile">
   <div class="two-col">
     <section class="panel">
@@ -40,9 +40,11 @@
   <section class="panel" style="margin-top:18px">
     <h2>Published dashboard passphrase</h2>
     <p class="hint">{{ person.name }}'s dashboard on the website is encrypted with this passphrase before it leaves this Mac, so it's the only key to it. Give it to {{ person.name }} in person or by text, never in the same message as the link. Leave empty to keep {{ person.name }} off the website.</p>
-    <div class="field"><label for="publish_passphrase">Passphrase</label>
-      <input type="password" id="publish_passphrase" name="publish_passphrase" value="{{ person.publish_passphrase or '' }}" autocomplete="new-password"></div>
-    <p class="hint">{% if pass_problem and person.publish_passphrase %}<span style="color:var(--bad-text)">▲ {{ pass_problem }}</span> {% endif %}Suggestion: <code>{{ suggestion }}</code> <button class="btn small" type="button" id="use-suggestion" data-value="{{ suggestion }}">Use this</button></p>
+    <div class="field"><label for="publish_passphrase">Passphrase{% if person.publish_passphrase %} (saved){% endif %}</label>
+      <div style="display:flex; gap:10px"><input type="password" id="publish_passphrase" name="publish_passphrase" value="{{ person.publish_passphrase or '' }}" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" style="flex:1">
+      <button class="btn small" type="button" id="show-passphrase">Show</button></div></div>
+    <p class="hint">{% if pass_problem and person.publish_passphrase %}<span style="color:var(--bad-text)">▲ {{ pass_problem }}</span> {% endif %}{% if person.publish_passphrase %}To replace it with a new random one (this is <b>not</b> the saved passphrase):{% else %}Suggestion:{% endif %} <code>{{ suggestion }}</code> <button class="btn small" type="button" id="use-suggestion" data-value="{{ suggestion }}">Use this</button></p>
+    <p class="hint">Changing it changes the website only after the next <a href="/publish">Build and deploy</a>{% if auto_publish %} (done for you within a minute of saving, because automatic publishing is on){% endif %}.</p>
   </section>
   <div style="margin-top:18px"><button class="btn primary" type="submit">Save profile</button></div>
 </form>
