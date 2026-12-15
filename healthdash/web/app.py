@@ -10,10 +10,14 @@ A function gets what was typed into a form as ordinary arguments; `Form("")` jus
 means "this comes from a form field, and is empty if left blank".
 """
 
+import glob
 import json
+import os
 import shlex
 import subprocess
 import tempfile
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -89,25 +93,91 @@ def payload_for_page(payload):
 
 
 def after_data_changes(person_id):
-    """Called after every import or new reading: republish if that's switched on."""
+    """
+    Called after every import, new reading, or other change: republish if that's switched on.
+    It doesn't publish right away: it waits until nothing has changed for a few seconds (so
+    a burst of changes publishes once), and it does it in the background so pages stay fast.
+    """
     if settings.load()["auto_publish"]:
-        publish_and_deploy()
+        AUTO_PUBLISH["last_change"] = time.time()
+        AUTO_PUBLISH["wanted"].set()
 
 
-def publish_and_deploy(deploy=True):
-    result = publish.build_site()
-    result["deploy"] = None
-    command = settings.load()["deploy_command"]
-    if deploy and command:
+# Automatic publishing: one background helper that waits for changes, then publishes.
+AUTO_PUBLISH = {"wanted": threading.Event(), "last_change": 0.0, "waiting": False, "started": False}
+QUIET_SECONDS = 20                 # wait until nothing has changed for this long
+PUBLISHING = threading.Lock()      # only one build at a time (manual or automatic)
+VERCEL_COMMAND = "vercel deploy --prod --yes"
+
+
+def start_auto_publisher():
+    if not AUTO_PUBLISH["started"]:
+        AUTO_PUBLISH["started"] = True
+        threading.Thread(target=auto_publish_forever, daemon=True).start()
+
+
+def auto_publish_forever():
+    while True:
+        AUTO_PUBLISH["wanted"].wait()
+        AUTO_PUBLISH["waiting"] = True
+        while time.time() - AUTO_PUBLISH["last_change"] < QUIET_SECONDS:
+            time.sleep(1)
+        AUTO_PUBLISH["wanted"].clear()   # a change from now on means "publish again afterwards"
+        AUTO_PUBLISH["waiting"] = False
         try:
-            finished = subprocess.run(shlex.split(command), cwd=result["out"], capture_output=True,
-                                      text=True, timeout=600)
-            output = (finished.stdout + finished.stderr)[-3000:]
-            result["deploy"] = {"ok": finished.returncode == 0, "output": output}
-        except (OSError, subprocess.TimeoutExpired) as error:
-            result["deploy"] = {"ok": False, "output": str(error)}
-    result["at"] = datetime.now().strftime("%b %-d, %-I:%M %p")
-    PUBLISH_LOG.append(result)
+            publish_and_deploy(automatic=True)
+        except Exception as error:   # keep the helper alive whatever happens
+            print("Automatic publish failed:", error, flush=True)
+
+
+def deploy_command():
+    """
+    The command that uploads the site. If none is set but the site folder has been linked to
+    Vercel (`vercel link`), it's the usual Vercel one, so linking is all it takes.
+    """
+    command = settings.load()["deploy_command"]
+    if not command and (config.site_dir() / ".vercel").is_dir():
+        command = VERCEL_COMMAND
+    return command
+
+
+def path_for_commands():
+    """
+    When HealthDash runs in the background (at login, or from the Dock app), macOS gives it a
+    bare list of places to look for programs, without Homebrew or npm. Add the usual ones so a
+    plain `vercel ...` is found.
+    """
+    home = Path.home()
+    places = os.environ.get("PATH", "").split(os.pathsep)
+    extra = ["/opt/homebrew/bin", "/usr/local/bin", str(home / ".npm-global/bin"), str(home / ".volta/bin"),
+             str(home / ".local/bin"), str(home / "Library/pnpm"), str(home / ".bun/bin")]
+    extra += sorted(glob.glob(str(home / ".nvm/versions/node/*/bin")), reverse=True)
+    for place in extra:
+        if place not in places:
+            places.append(place)
+    return os.pathsep.join(places)
+
+
+def publish_and_deploy(deploy=True, automatic=False):
+    with PUBLISHING:
+        result = publish.build_site()
+        result["deploy"] = None
+        result["automatic"] = automatic
+        command = deploy_command()
+        if deploy and command:
+            try:
+                environment = dict(os.environ, PATH=path_for_commands())
+                finished = subprocess.run(shlex.split(command), cwd=result["out"], capture_output=True,
+                                          text=True, timeout=600, env=environment)
+                output = (finished.stdout + finished.stderr)[-3000:]
+                result["deploy"] = {"ok": finished.returncode == 0, "output": output}
+            except (OSError, subprocess.TimeoutExpired) as error:
+                result["deploy"] = {"ok": False, "output": str(error)}
+        result["at"] = datetime.now().strftime("%b %-d, %-I:%M %p")
+        PUBLISH_LOG.append(result)
+        del PUBLISH_LOG[:-20]
+    deployed = "no deploy command" if result["deploy"] is None else ("deployed" if result["deploy"]["ok"] else "DEPLOY FAILED")
+    print(result["at"], "Published", ", ".join(result["published"]) or "nobody", "-", deployed, flush=True)
     return result
 
 
@@ -238,6 +308,7 @@ def delete_reading(person_id: int, reading_id: int):
     person_or_404(person_id)
     blood_pressure.delete_reading(person_id, reading_id)
     rebuild_daily(person_id)
+    after_data_changes(person_id)
     return go_to("/p/" + str(person_id) + "/data#log")
 
 
@@ -245,6 +316,7 @@ def change_reading_tags(person_id: int, reading_id: int, note: str = Form(""),
                         tags: list[str] = Form(default=[])):
     person_or_404(person_id)
     blood_pressure.change_tags(person_id, reading_id, tags, note)
+    after_data_changes(person_id)
     return go_to("/p/" + str(person_id) + "/data#log")
 
 
@@ -327,7 +399,9 @@ def publish_page(request: Request, done: int = 0, check=None):
     if manifest.exists():
         built_at = datetime.fromtimestamp(manifest.stat().st_mtime).strftime("%b %-d, %-I:%M %p")
     return show_page(request, "publish.html", status=status, settings=settings.load(), log=last, done=done,
-                     site_dir=str(config.site_dir()), built_at=built_at, check=check, active="publish")
+                     site_dir=str(config.site_dir()), built_at=built_at, check=check, active="publish",
+                     deploy_command=deploy_command(), vercel_linked=(config.site_dir() / ".vercel").is_dir(),
+                     waiting=AUTO_PUBLISH["waiting"] or AUTO_PUBLISH["wanted"].is_set())
 
 
 def check_passphrase(request: Request, passphrase: str = Form("")):
@@ -398,4 +472,5 @@ def create_app(watch_inboxes=True):
             app.add_api_route(address, function, methods=[method], response_class=answer_kind)
     if watch_inboxes:
         start_inbox_watcher(when_imported=after_data_changes)
+    start_auto_publisher()
     return app

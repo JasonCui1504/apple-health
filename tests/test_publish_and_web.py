@@ -113,3 +113,39 @@ def test_testing_a_passphrase_explains_why_it_does_not_open(home):
     client.post("/p/" + str(dad) + "/profile", data={"name": "Dad", "publish_passphrase": "a brand new passphrase"})
     page = client.post("/publish/check", data={"passphrase": "a brand new passphrase"}).text
     assert "built before it was set" in page
+
+
+def test_new_data_publishes_by_itself_once_things_go_quiet(home, monkeypatch):
+    from healthdash import settings
+    from healthdash.web import app as web
+
+    monkeypatch.setattr(web, "QUIET_SECONDS", 0.5)
+    client = TestClient(create_app(watch_inboxes=False))
+    dad = db.add_person("Dad", publish_passphrase="correct horse battery staple")
+    settings.save({"auto_publish": True})
+    (home / "site/.vercel").mkdir(parents=True)                       # linked to Vercel...
+    (home / "fake-bin").mkdir()
+    fake_vercel = home / "fake-bin/vercel"                             # ...with a stand-in for the vercel program
+    fake_vercel.write_text("#!/bin/sh\necho deployed \"$@\"\n")
+    fake_vercel.chmod(0o755)
+    monkeypatch.setenv("PATH", str(home / "fake-bin") + ":/usr/bin:/bin")
+    assert web.deploy_command() == "vercel deploy --prod --yes"         # nothing to type
+    assert "/opt/homebrew/bin" in web.path_for_commands()
+
+    web.PUBLISH_LOG.clear()
+    for systolic in ["131", "128", "125"]:                              # three quick changes...
+        response = client.post("/p/" + str(dad) + "/bp", follow_redirects=False,
+                               data={"when": "2026-03-0" + systolic[-1] + "T08:00", "systolic": systolic,
+                                     "diastolic": "84"})
+        assert response.status_code == 303                            # ...and the page doesn't wait for publishing
+    for _ in range(100):
+        if web.PUBLISH_LOG:
+            break
+        time.sleep(0.1)
+    time.sleep(1.5)
+    assert len(web.PUBLISH_LOG) == 1                                   # ...publish once
+    result = web.PUBLISH_LOG[0]
+    assert result["automatic"] and result["published"] == ["Dad"]
+    assert result["deploy"]["ok"] and "deployed deploy --prod --yes" in result["deploy"]["output"]
+    assert (home / "site/.vercel").is_dir()
+    assert "Automatically built" in client.get("/publish").text

@@ -139,8 +139,11 @@ yet, so new analyses work on old imports.
    vercel deploy --prod --yes
    ```
    In Vercel → project → Domains, add `health.jascui.com` (Vercel shows the DNS record to add if needed).
-4. Optional: in *Publish → Settings*, set the deploy command to `vercel deploy --prod --yes` and tick
-   *Rebuild and deploy automatically after every import*.
+4. Keep it up to date by itself: in *Publish → Settings*, tick *Rebuild and deploy automatically whenever data
+   changes*. Once the folder is linked (step 3), the deploy command fills itself in. Any import (upload or inbox
+   folder), new or deleted reading, goal or passphrase change then republishes the site within about a minute. A burst of changes
+   publishes once. The last result shows at the top of the Publish page and in `~/HealthDash/healthdash.log`.
+   HealthDash has to be running for this, so run `make launchagent` once to keep it running whenever you're logged in.
 
 The site sends `noindex`, `no-store` and a strict Content-Security-Policy (`vercel.json`, plus `_headers` for
 Cloudflare Pages/Netlify). The site lists no names: whichever dashboard the passphrase opens is the one shown.

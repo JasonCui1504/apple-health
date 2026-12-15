@@ -3,10 +3,13 @@
 {% block main %}
 <section class="page-head"><div><h1>Publish to the website</h1>
   <p class="meta">Builds a read-only, encrypted copy of each dashboard for {{ settings.site_url or 'health.jascui.com' }}. Raw data never leaves this Mac.</p></div></section>
-{% if done and log %}
+{% if waiting %}
+<div class="flash" role="status"><span class="icon">●</span>New data arrived: the website will be rebuilt{{ ' and deployed' if deploy_command }} within a minute. Reload this page to see how it went.</div>
+{% endif %}
+{% if log %}
 <div class="flash {{ 'ok' if not log.deploy or log.deploy.ok else 'err' }}" role="status">
   <span class="icon">{{ '●' if not log.deploy or log.deploy.ok else '▲' }}</span>
-  Built at {{ log.at }}: {{ log.published|length }} dashboard{{ '' if log.published|length == 1 else 's' }} ({{ log.published|join(', ') or 'none' }}).
+  {{ 'Automatically built' if log.automatic else 'Built' }} at {{ log.at }}: {{ log.published|length }} dashboard{{ '' if log.published|length == 1 else 's' }} ({{ log.published|join(', ') or 'none' }}).
   {% if log.deploy %}{{ 'Deployed.' if log.deploy.ok else 'Deploy failed, see output below.' }}{% else %}Not deployed (no deploy command set).{% endif %}
 </div>
 {% endif %}
@@ -20,7 +23,7 @@
       {% endfor %}
     </tbody></table>
     <form method="post" action="/publish" style="margin-top:18px; display:flex; gap:10px; flex-wrap:wrap">
-      <button class="btn primary" type="submit" name="deploy" value="1">Build{{ ' and deploy' if settings.deploy_command }}</button>
+      <button class="btn primary" type="submit" name="deploy" value="1">Build{{ ' and deploy' if deploy_command }}</button>
     </form>
     <p class="hint" style="margin-top:12px">Output folder: <code>{{ site_dir }}</code></p>
   </section>
@@ -28,8 +31,9 @@
     <h2>Settings</h2>
     <form method="post" action="/publish/settings">
       <div class="field"><label for="site_url">Site address</label><input type="text" id="site_url" name="site_url" value="{{ settings.site_url }}" placeholder="https://health.jascui.com"></div>
-      <div class="field"><label for="deploy_command">Deploy command (run inside the output folder)</label><input type="text" id="deploy_command" name="deploy_command" value="{{ settings.deploy_command }}" placeholder="vercel deploy --prod --yes"></div>
-      <label class="check" style="margin-bottom:14px"><input type="checkbox" name="auto_publish" value="1" {{ 'checked' if settings.auto_publish }}> Rebuild and deploy automatically after every import</label>
+      <div class="field"><label for="deploy_command">Deploy command (run inside the output folder)</label><input type="text" id="deploy_command" name="deploy_command" value="{{ settings.deploy_command }}" placeholder="{{ 'Leave empty: uses vercel deploy --prod --yes' if vercel_linked else 'vercel deploy --prod --yes' }}">
+        <p class="hint" style="margin-top:6px">{% if vercel_linked and not settings.deploy_command %}● The output folder is linked to Vercel, so it deploys with <code style="white-space:nowrap">vercel deploy --prod --yes</code>. Nothing to type.{% elif not deploy_command %}Link the output folder to Vercel once (see the README) and this fills itself in.{% endif %}</p></div>
+      <label class="check" style="margin-bottom:14px"><input type="checkbox" name="auto_publish" value="1" {{ 'checked' if settings.auto_publish }}> Rebuild and deploy automatically whenever data changes (imports, readings, goals, passphrases)</label>
       <div><button class="btn" type="submit">Save settings</button></div>
     </form>
   </section>
@@ -44,11 +48,11 @@
   </form>
   {% if check %}
   {% if check.opens and check.opens == check.profile %}
-  <div class="flash ok" role="status" style="margin-top:14px"><span class="icon">●</span>Opens {{ check.opens }}'s dashboard. If it still doesn't work on the website, that copy is older than this one: click <b>Build{{ ' and deploy' if settings.deploy_command }}</b>{% if not settings.deploy_command %}, then deploy{% endif %}.</div>
+  <div class="flash ok" role="status" style="margin-top:14px"><span class="icon">●</span>Opens {{ check.opens }}'s dashboard. If it still doesn't work on the website, that copy is older than this one: click <b>Build{{ ' and deploy' if deploy_command }}</b>{% if not deploy_command %}, then deploy{% endif %}.</div>
   {% elif check.opens %}
-  <div class="flash err" role="status" style="margin-top:14px"><span class="icon">▲</span>Opens {{ check.opens }}'s dashboard in the last build, but it's no longer {{ check.opens }}'s passphrase in the profile. Click <b>Build{{ ' and deploy' if settings.deploy_command }}</b> to bring the site up to date.</div>
+  <div class="flash err" role="status" style="margin-top:14px"><span class="icon">▲</span>Opens {{ check.opens }}'s dashboard in the last build, but it's no longer {{ check.opens }}'s passphrase in the profile. Click <b>Build{{ ' and deploy' if deploy_command }}</b> to bring the site up to date.</div>
   {% elif check.profile %}
-  <div class="flash err" role="status" style="margin-top:14px"><span class="icon">▲</span>This is {{ check.profile }}'s passphrase, but the site was built before it was set. Click <b>Build{{ ' and deploy' if settings.deploy_command }}</b>{% if not settings.deploy_command %}, then deploy{% endif %}, and it will work.</div>
+  <div class="flash err" role="status" style="margin-top:14px"><span class="icon">▲</span>This is {{ check.profile }}'s passphrase, but the site was built before it was set. Click <b>Build{{ ' and deploy' if deploy_command }}</b>{% if not deploy_command %}, then deploy{% endif %}, and it will work.</div>
   {% else %}
   <div class="flash err" role="status" style="margin-top:14px"><span class="icon">▲</span>Doesn't match anyone's passphrase. It's probably a typo: open the person's <b>Profile</b>, click <b>Show</b> next to the passphrase, and compare letter by letter.</div>
   {% endif %}
