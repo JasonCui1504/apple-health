@@ -23,6 +23,24 @@
     };
     tick();
   }
+  // Publish page: show how the build and deploy is going, without reloading (so nothing typed is lost).
+  if (document.getElementById("publish-status")) {
+    const check = async () => {
+      try {
+        const now = await (await fetch("/api/publish")).json();
+        const shown = document.getElementById("publish-status").dataset;
+        if (now.stage !== shown.stage || now.finished !== shown.finished) {
+          const page = new DOMParser().parseFromString(await (await fetch("/publish")).text(), "text/html");
+          ["publish-status", "publish-button", "deploy-output"].forEach((id) =>
+            document.getElementById(id).replaceWith(page.getElementById(id)));
+        }
+        const seconds = document.getElementById("publish-seconds");
+        if (seconds) seconds.textContent = now.seconds;
+      } catch (e) { /* HealthDash is restarting; try again */ }
+      setTimeout(check, 2000);
+    };
+    setTimeout(check, 1000);
+  }
   // Medication rows.
   const addMed = document.getElementById("add-med");
   if (addMed) addMed.addEventListener("click", () => {

@@ -3,16 +3,20 @@
 {% block main %}
 <section class="page-head"><div><h1>Publish to the website</h1>
   <p class="meta">Builds a read-only, encrypted copy of each dashboard for {{ settings.site_url or 'health.jascui.com' }}. Raw data never leaves this Mac.</p></div></section>
-{% if waiting %}
-<div class="flash" role="status"><span class="icon">●</span>New data arrived: the website will be rebuilt{{ ' and deployed' if deploy_command }} within a minute. Reload this page to see how it went.</div>
-{% endif %}
-{% if log %}
-<div class="flash {{ 'ok' if not log.deploy or log.deploy.ok else 'err' }}" role="status">
-  <span class="icon">{{ '●' if not log.deploy or log.deploy.ok else '▲' }}</span>
+<div id="publish-status" data-stage="{{ progress.stage }}" data-finished="{{ progress.finished }}" role="status">
+{% if progress.stage in ['building', 'deploying'] %}
+<div class="flash busy"><span class="spinner"></span><div><b>{{ 'Building the website…' if progress.stage == 'building' else 'Deploying to the internet…' }}</b> <span id="publish-seconds">{{ progress.seconds }}</span> s
+  <div class="muted">{% if deploy_command %}Step {{ '1' if progress.stage == 'building' else '2' }} of 2. This usually takes a minute or so. {% endif %}You can leave this page; it keeps going.</div></div></div>
+{% elif progress.stage == 'waiting' %}
+<div class="flash busy"><span class="spinner"></span><div>New data arrived: the website will be rebuilt{{ ' and deployed' if deploy_command }} within a minute.</div></div>
+{% elif log %}
+<div class="flash {{ 'ok' if not log.deploy or log.deploy.ok else 'err' }}">
+  <b>{% if not log.deploy %}● Built, but not deployed{% elif log.deploy.ok %}✓ Deployed{% else %}▲ Deploy failed{% endif %}</b> ·
   {{ 'Automatically built' if log.automatic else 'Built' }} at {{ log.at }}: {{ log.published|length }} dashboard{{ '' if log.published|length == 1 else 's' }} ({{ log.published|join(', ') or 'none' }}).
-  {% if log.deploy %}{{ 'Deployed.' if log.deploy.ok else 'Deploy failed, see output below.' }}{% else %}Not deployed (no deploy command set).{% endif %}
+  {% if not log.deploy %}No deploy command is set, so the website on the internet hasn't changed.{% elif log.deploy.ok %}The website is up to date.{% else %}The website on the internet hasn't changed. See the deploy output at the bottom of this page.{% endif %}
 </div>
 {% endif %}
+</div>
 <div class="two-col">
   <section class="panel">
     <h2>Who gets published</h2>
@@ -23,7 +27,7 @@
       {% endfor %}
     </tbody></table>
     <form method="post" action="/publish" style="margin-top:18px; display:flex; gap:10px; flex-wrap:wrap">
-      <button class="btn primary" type="submit" name="deploy" value="1">Build{{ ' and deploy' if deploy_command }}</button>
+      <button class="btn primary" type="submit" id="publish-button" name="deploy" value="1" {{ 'disabled' if progress.stage in ['building', 'deploying'] }}>Build{{ ' and deploy' if deploy_command }}</button>
     </form>
     <p class="hint" style="margin-top:12px">Output folder: <code>{{ site_dir }}</code></p>
   </section>
@@ -84,5 +88,5 @@
   {% endif %}
   {% endif %}
 </section>
-{% if log and log.deploy %}<section class="panel" style="margin-top:18px"><h2>Deploy output</h2><pre>{{ log.deploy.output }}</pre></section>{% endif %}
+<div id="deploy-output">{% if log and log.deploy %}<section class="panel" style="margin-top:18px"><h2>Deploy output</h2><pre>{{ log.deploy.output }}</pre></section>{% endif %}</div>
 {% endblock %}
