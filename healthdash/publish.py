@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from healthdash import config, db
+from healthdash import config, db, phone, settings
 from healthdash.payload import build_payload
 
 # How many times the passphrase is scrambled to make the key. Higher = slower to guess.
@@ -31,6 +31,8 @@ LABEL = b"healthdash-v1"
 HERE = Path(__file__).parent
 STATIC = HERE / "web" / "static"
 TEMPLATES = HERE / "web" / "templates"
+PHONE = HERE / "web" / "phone"     # the phone app (health.jascui.com/bp/)
+API = HERE / "web" / "api"         # the small programs Vercel runs for it
 WORDS = HERE / "data" / "words.txt"
 
 # Folders in the site folder that a rebuild must not delete: they say which website to deploy to.
@@ -106,6 +108,8 @@ def build_site(out=None):
         shutil.copy(STATIC / name, building / "static" / name)
     shutil.copy(TEMPLATES / "site_index.html", building / "index.html")
 
+    with_phone = settings.load()["phone_app"]
+    mailboxes = []
     published = []
     skipped = []
     files = []
@@ -115,6 +119,10 @@ def build_site(out=None):
             skipped.append({"name": person["name"], "reason": problem})
             continue
         payload = build_payload(person["id"], include_pdf=True)
+        if with_phone:
+            keys = phone.keys_for(person)
+            payload["phone"] = {"token": keys["token"], "key": keys["key"]}
+            mailboxes.append(keys["mailbox"])
         blob = encrypt(payload, person["publish_passphrase"])
         filename = secrets.token_hex(8) + ".json"   # random, so file names reveal nothing
         (building / "data" / filename).write_text(json.dumps(blob))
@@ -129,6 +137,13 @@ def build_site(out=None):
     for key, value in HEADERS.items():
         header_list.append({"key": key, "value": value})
     vercel = {"headers": [{"source": "/(.*)", "headers": header_list}]}
+    if with_phone:
+        shutil.copytree(PHONE, building / "bp")
+        shutil.copytree(API, building / "api")
+        (building / "api" / "_people.js").write_text("module.exports = " + json.dumps(mailboxes) + ";\n")
+        # Every 15 minutes is the most often Vercel's free plan allows.
+        vercel["schedules"] = {"reminders": {"schedule": "*/15 * * * *", "path": "/api/remind",
+                                             "requestMethod": "GET"}}
     (building / "vercel.json").write_text(json.dumps(vercel, indent=2))
     lines = ["/*"]
     for key, value in HEADERS.items():

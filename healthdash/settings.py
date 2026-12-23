@@ -7,7 +7,8 @@ from healthdash import config
 DEFAULTS = {
     "auto_publish": False,   # rebuild (and deploy) the website after every import
     "deploy_command": "",    # e.g. "vercel deploy --prod --yes" (run inside the site folder)
-    "site_url": "",          # e.g. "https://health.jascui.com" (only shown on screen)
+    "site_url": "",          # e.g. "https://health.jascui.com" (where the phone app's readings are collected)
+    "phone_app": False,      # put the phone app on the website, and collect readings from it
 }
 
 

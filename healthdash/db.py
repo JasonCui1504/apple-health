@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS people (
 -- Added later; this line adds it to databases made before it existed.
 -- A list like [{"type": "steps", "target": 7000}]. Empty = use the suggested goals (goals.py).
 ALTER TABLE people ADD COLUMN IF NOT EXISTS goals VARCHAR;
+-- Random secret behind this person's phone app (see phone.py).
+ALTER TABLE people ADD COLUMN IF NOT EXISTS phone_secret VARCHAR;
 
 -- Every number Apple Health recorded: heart rate, steps, HRV, ...
 -- "type" is our short name (see ingest/apple_types.py). Types we don't use yet
@@ -87,6 +89,8 @@ CREATE TABLE IF NOT EXISTS bp_readings (
     source VARCHAR, tags VARCHAR DEFAULT '[]', note VARCHAR,
     created_at TIMESTAMP DEFAULT current_timestamp
 );
+-- The phone app's own id for a reading, so it can be deleted from the phone and never added twice.
+ALTER TABLE bp_readings ADD COLUMN IF NOT EXISTS phone_id VARCHAR;
 
 -- A history of every file imported.
 CREATE SEQUENCE IF NOT EXISTS uploads_seq START 1;
@@ -252,7 +256,8 @@ def update_person(person_id, **changes):
     Change some of a person's details, e.g. update_person(1, birth_year=1961).
     Only the details you name are changed.
     """
-    allowed = ["name", "birth_year", "sex", "medications", "inbox_dir", "publish_passphrase", "goals"]
+    allowed = ["name", "birth_year", "sex", "medications", "inbox_dir", "publish_passphrase", "goals",
+               "phone_secret"]
     for field_name, value in changes.items():
         if field_name not in allowed:
             raise ValueError("Unknown person field: " + field_name)

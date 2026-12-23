@@ -40,7 +40,7 @@ def save_readings(person_id, readings):
     if not readings:
         return 0
     table = pd.DataFrame(readings)
-    for column in ["pulse", "note"]:
+    for column in ["pulse", "note", "phone_id"]:
         if column not in table:
             table[column] = None
     if "tags" not in table:
@@ -48,7 +48,7 @@ def save_readings(person_id, readings):
     table["tags"] = [tags_to_text(tags) for tags in table["tags"]]
     table["ts"] = pd.to_datetime(table["ts"])
     table["person_id"] = person_id
-    table = table[["person_id", "ts", "systolic", "diastolic", "pulse", "source", "tags", "note"]]
+    table = table[["person_id", "ts", "systolic", "diastolic", "pulse", "source", "tags", "note", "phone_id"]]
 
     # Throw away impossible numbers (typos, or a cuff error code).
     sensible = table["systolic"].between(50, 300) & table["diastolic"].between(30, 200)
@@ -72,10 +72,11 @@ def _insert_skipping_same_minute(table):
         if exists:
             continue
         db.execute("""
-            INSERT INTO bp_readings (person_id, ts, systolic, diastolic, pulse, source, tags, note)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            INSERT INTO bp_readings (person_id, ts, systolic, diastolic, pulse, source, tags, note, phone_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             [row["person_id"], row["ts"], row["systolic"], row["diastolic"], _none_if_missing(row["pulse"]),
-             row["source"], row["tags"], _none_if_missing(row["note"])])
+             row["source"], row["tags"], _none_if_missing(row["note"]),
+             _none_if_missing(row["phone_id"])])
 
 
 def add_reading_by_hand(person_id, when, systolic, diastolic, pulse=None, tags=None, note=None):
@@ -93,6 +94,26 @@ def add_reading_by_hand(person_id, when, systolic, diastolic, pulse=None, tags=N
     return save_readings(person_id, [{"ts": when, "systolic": systolic, "diastolic": diastolic,
                                       "pulse": pulse, "source": "Manual entry",
                                       "tags": known_tags, "note": note}])
+
+
+def save_phone_reading(person_id, phone_id, when, systolic, diastolic, pulse=None):
+    """A reading from the phone app (see phone.py). Returns True if it was new."""
+    already_here = db.query_value("SELECT count(*) FROM bp_readings WHERE person_id = ? AND phone_id = ?",
+                                  [person_id, phone_id])
+    if already_here:
+        return False
+    if diastolic >= systolic:
+        raise ValueError("top number isn't bigger than the bottom number")
+    return save_readings(person_id, [{"ts": when, "systolic": systolic, "diastolic": diastolic, "pulse": pulse,
+                                      "source": "Phone app", "phone_id": phone_id}]) > 0
+
+
+def delete_phone_reading(person_id, phone_id):
+    """The phone app's "delete" button. Returns True if the reading was here."""
+    found = db.query_value("SELECT count(*) FROM bp_readings WHERE person_id = ? AND phone_id = ?",
+                           [person_id, phone_id])
+    db.execute("DELETE FROM bp_readings WHERE person_id = ? AND phone_id = ?", [person_id, phone_id])
+    return found > 0
 
 
 def change_tags(person_id, reading_id, tags, note=None):

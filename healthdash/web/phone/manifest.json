@@ -1,0 +1,15 @@
+{
+  "id": "/bp/",
+  "name": "血压 BP",
+  "short_name": "血压 BP",
+  "start_url": "/bp/",
+  "scope": "/bp",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5f8f4",
+  "theme_color": "#f5f8f4",
+  "icons": [
+    {"src": "/static/apple-touch-icon.png", "sizes": "180x180", "type": "image/png"},
+    {"src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}
