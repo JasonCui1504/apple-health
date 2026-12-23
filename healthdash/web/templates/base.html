@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="HealthDash">
   <meta name="application-name" content="HealthDash">
   <meta name="theme-color" content="#0d1110">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v={{ static_version() }}">
 </head>
 <body>
   <header class="site-header">
@@ -33,7 +33,7 @@
           {% for p in people %}<option value="/p/{{ p.id }}" {{ 'selected' if person and person.id == p.id }}>{{ p.name }}</option>{% endfor %}
         </select>
         {% endif %}
-        <nav class="nav"><a href="/publish" class="{{ 'on' if active == 'publish' }}">Publish</a></nav>
+        <nav class="nav"><a href="/publish" class="{{ 'on' if active == 'publish' }}">Publish<span id="site-marker" class="site-marker" title="The website is out of date: {{ site_changes|join(', ') }}" {{ 'hidden' if not site_changes }}>● Update needed</span></a></nav>
       </div>
     </div>
   </header>
@@ -42,8 +42,8 @@
     <span>Runs on this Mac only · nothing here is reachable from the internet</span>
     <span>Not medical advice</span>
   </div></footer>
-  <script src="/static/charts.js"></script>
-  <script src="/static/app.js"></script>
-  <script src="/static/boot.js"></script>
+  <script src="/static/charts.js?v={{ static_version() }}"></script>
+  <script src="/static/app.js?v={{ static_version() }}"></script>
+  <script src="/static/boot.js?v={{ static_version() }}"></script>
 </body>
 </html>

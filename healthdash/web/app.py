@@ -57,6 +57,17 @@ def english(text):
 
 templates.env.filters["english"] = english
 
+
+def static_version():
+    """
+    A number that changes whenever a file in web/static changes. It's added to the addresses of
+    the styling and scripts (style.css?v=...), so after an update the browser can't keep using old ones.
+    """
+    return max(int(file.stat().st_mtime) for file in (HERE / "static").iterdir())
+
+
+templates.env.globals["static_version"] = static_version
+
 # What happened the last few times we published (shown on the Publish page).
 PUBLISH_LOG = []
 
@@ -74,6 +85,7 @@ def person_or_404(person_id):
 def show_page(request, template_name, **values):
     """Fill in an HTML template from web/templates/ and send it."""
     values.setdefault("people", db.get_people())
+    values.setdefault("site_changes", site_changes())
     return templates.TemplateResponse(request, template_name, values)
 
 
@@ -196,6 +208,7 @@ def publish_and_deploy(deploy=True, automatic=False):
 
 
 def build_then_deploy(deploy, automatic):
+    fingerprint = publish.website_fingerprint()   # taken first: a change during the build counts as new
     result = publish.build_site()
     result["deploy"] = None
     result["automatic"] = automatic
@@ -216,6 +229,8 @@ def build_then_deploy(deploy, automatic):
                 "  /opt/homebrew/bin/" + program + " deploy --prod --yes")}
         except (OSError, subprocess.TimeoutExpired) as error:
             result["deploy"] = {"ok": False, "output": str(error)}
+    if result["deploy"] is None or result["deploy"]["ok"]:
+        publish.remember_deployed(fingerprint)
     result["at"] = datetime.now().strftime("%b %-d, %-I:%M %p")
     PUBLISH_LOG.append(result)
     del PUBLISH_LOG[:-20]
@@ -477,11 +492,23 @@ def publish_in_background(deploy):
         print("Publish failed:", error, flush=True)
 
 
+def about_to_publish():
+    return AUTO_PUBLISH["waiting"] or AUTO_PUBLISH["wanted"].is_set()
+
+
+def site_changes():
+    """For the "Update needed" marker: what changed since the last deploy. Empty while it's being handled."""
+    if PROGRESS["stage"] or about_to_publish():
+        return []
+    return publish.website_changes()
+
+
 def publish_progress():
-    """Asked every 2 seconds by the Publish page."""
-    waiting = AUTO_PUBLISH["waiting"] or AUTO_PUBLISH["wanted"].is_set()
+    """Asked every 2 seconds by the Publish page, and every 30 by the others (for the marker)."""
+    waiting = about_to_publish()
     return {"stage": PROGRESS["stage"] or ("waiting" if waiting else "idle"),
             "seconds": round(time.time() - PROGRESS["started"]) if PROGRESS["stage"] else 0,
+            "changes": ", ".join(site_changes()),
             "finished": PUBLISH_LOG[-1]["at"] + str(len(PUBLISH_LOG)) if PUBLISH_LOG else ""}
 
 

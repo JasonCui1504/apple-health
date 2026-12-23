@@ -143,7 +143,9 @@ yet, so new analyses work on old imports.
 4. Keep it up to date by itself: in *Publish → Settings*, tick *Rebuild and deploy automatically whenever data
    changes*. Once the folder is linked (step 3), the deploy command fills itself in. Any import (upload or inbox
    folder), new or deleted reading, goal or passphrase change then republishes the site within about a minute. A burst of changes
-   publishes once. The last result shows at the top of the Publish page and in `~/HealthDash/healthdash.log`.
+   publishes once. Whenever the website is behind (new readings, a changed
+   profile, a failed deploy, or a new version of HealthDash), every page on the Mac shows **● Update needed** next to
+   *Publish*. The last result shows at the top of the Publish page and in `~/HealthDash/healthdash.log`.
    HealthDash has to be running for this, so run `make launchagent` once to keep it running whenever you're logged in.
    After `git pull`, run `make restart` so the running copy picks up the new code.
 
@@ -165,7 +167,8 @@ For a login in front of it as well, put the site behind Cloudflare Access (needs
 | ![Recording](docs/screenshots/phone-app-record.png) | ![Main screen](docs/screenshots/phone-app-home.png) | ![Settings](docs/screenshots/phone-app-settings.png) |
 
 A small app for the parents' phones at `health.jascui.com/bp/`, in Chinese or English. It opens on a big number
-pad: type the numbers off the cuff (it moves to the next box by itself) and press Save. It shows days in a row, sends
+pad: type the numbers off the cuff (it moves to the next box by itself) and press Save. The date is always shown, and
+they can record as many readings a day as they like. It shows days in a row, sends
 a daily reminder, and sends a second one in the evening if they forgot. Nobody is reminded on a day they've already
 recorded in the app. Without internet, readings wait on the phone and go later.
 

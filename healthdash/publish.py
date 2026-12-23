@@ -11,6 +11,7 @@ Run it with:  make publish   (or the "Publish" page in the dashboard)
 
 import base64
 import gzip
+import hashlib
 import json
 import os
 import secrets
@@ -160,6 +161,71 @@ def build_site(out=None):
     shutil.rmtree(out, ignore_errors=True)
     building.rename(out)
     return {"out": str(out), "published": published, "skipped": skipped}
+
+
+# ---------------------------------------------------------------------------------
+# Is the website out of date?
+#
+# After each successful deploy we save a short code ("fingerprint") of everything the website
+# is made from. If today's codes are different, something changed since, and we can say what.
+# ---------------------------------------------------------------------------------
+WHAT_CHANGED = {
+    "data": "new or changed readings or health data",
+    "people": "a change to a profile, goal or passphrase",
+    "settings": "the phone app was switched on or off",
+    "code": "a new version of HealthDash",
+}
+CODE_FINGERPRINT = []
+
+
+def fingerprint_of(value):
+    return hashlib.sha256(json.dumps(value, default=str, sort_keys=True).encode()).hexdigest()
+
+
+def code_fingerprint():
+    """The program's own files. Worked out once: they only matter after a restart."""
+    if not CODE_FINGERPRINT:
+        digest = hashlib.sha256()
+        for file in sorted(HERE.rglob("*")):
+            if file.is_file() and file.suffix in [".py", ".js", ".css", ".html", ".json", ".svg", ".png"]:
+                digest.update(str(file.relative_to(HERE)).encode() + file.read_bytes())
+        CODE_FINGERPRINT.append(digest.hexdigest())
+    return CODE_FINGERPRINT[0]
+
+
+def website_fingerprint():
+    """The codes for everything on the website now. Only counts people who are published."""
+    people = []
+    data = []
+    for person in db.get_people():
+        if passphrase_problem(person.get("publish_passphrase")):
+            continue
+        people.append([person[field] for field in ["id", "name", "birth_year", "sex", "medications", "goals",
+                                                   "publish_passphrase"]])
+        # bit_xor(hash(...)) boils all the readings down to one number that changes if any of them does.
+        data.append([
+            db.query_value("SELECT count(*) FROM bp_readings WHERE person_id = ?", [person["id"]]),
+            db.query_value("""SELECT bit_xor(hash(ts, systolic, diastolic, pulse, tags, note))
+                              FROM bp_readings WHERE person_id = ?""", [person["id"]]),
+            db.query_value("SELECT max(id) FROM uploads WHERE person_id = ? AND status = 'done'", [person["id"]])])
+    return {"data": fingerprint_of(data), "people": fingerprint_of(people), "code": code_fingerprint(),
+            "settings": fingerprint_of(settings.load()["phone_app"])}
+
+
+def remember_deployed(fingerprint):
+    (config.home() / "deployed.json").write_text(json.dumps(fingerprint))
+
+
+def website_changes():
+    """What has changed since the website was last deployed: a list of phrases, empty if nothing."""
+    if all(passphrase_problem(person.get("publish_passphrase")) for person in db.get_people()):
+        return []   # nobody is on the website
+    try:
+        deployed = json.loads((config.home() / "deployed.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return ["HealthDash itself, which hasn't been deployed since it was updated"]
+    now = website_fingerprint()
+    return [words for part, words in WHAT_CHANGED.items() if deployed.get(part) != now[part]]
 
 
 def check_passphrase(passphrase, out=None):

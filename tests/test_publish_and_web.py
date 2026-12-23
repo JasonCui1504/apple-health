@@ -202,3 +202,55 @@ def test_the_publish_page_shows_progress_and_the_result(home, monkeypatch):
     publish_and_watch()
     assert "disk is full" in client.get("/publish").text
     web.PUBLISH_LOG.clear()
+
+
+def test_an_update_reaches_the_browser(home):
+    """The browser keeps files it has seen, so their address has to change when they do."""
+    import re
+
+    page = TestClient(create_app(watch_inboxes=False)).get("/publish").text
+    files = re.findall(r'/static/[^"]+\.(?:css|js)\b[^"]*', page)
+    assert len(files) == 4
+    assert all(re.search(r"\?v=\d+$", file) for file in files), files
+
+
+def test_update_needed_marker(home):
+    from healthdash import settings
+    from healthdash.ingest.blood_pressure import add_reading_by_hand
+    from healthdash.web import app as web
+
+    client = TestClient(create_app(watch_inboxes=False))
+    changes = lambda: client.get("/api/publish").json()["changes"]
+    mom = db.add_person("Mom")
+    assert changes() == ""                                   # nobody is on the website
+    dad = db.add_person("Dad", publish_passphrase="correct horse battery staple")
+    assert "hasn't been deployed" in changes()
+
+    settings.save({"deploy_command": "true"})                # a deploy that works
+    web.publish_and_deploy()
+    assert changes() == ""
+    assert 'hidden>● Update needed' in client.get("/p/" + str(dad)).text
+
+    add_reading_by_hand(mom, "2026-03-01 08:00", 120, 80)    # Mom isn't on the website
+    assert changes() == ""
+    add_reading_by_hand(dad, "2026-03-01 08:00", 131, 84)
+    assert "readings" in changes()
+    page = client.get("/p/" + str(dad)).text                 # shown on every page
+    assert "Update needed" in page and "hidden>● Update needed" not in page
+    assert "Click <b>Build and deploy</b>" in client.get("/publish").text
+
+    settings.save({"deploy_command": "false"})               # a deploy that fails doesn't count
+    web.publish_and_deploy()
+    assert "readings" in changes()
+    settings.save({"deploy_command": "true"})
+    web.publish_and_deploy()
+    assert changes() == ""
+
+    db.update_person(dad, goals=[{"type": "steps", "target": 9000}])
+    assert "goal" in changes() and "readings" not in changes()
+    web.publish_and_deploy()
+    settings.save({"phone_app": True})
+    assert "phone app" in changes()
+    web.publish_and_deploy()                                 # making the phone's keys isn't a change
+    assert changes() == ""
+    web.PUBLISH_LOG.clear()

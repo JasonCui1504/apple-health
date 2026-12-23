@@ -120,6 +120,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .flash.ok { border-color: var(--accent); }
 .flash.err { border-color: var(--status-serious); }
 .flash .icon { margin-right: 8px; }
+.flash.warn { border-color: var(--status-warning); }
+.site-marker { margin-left: 8px; color: var(--status-warning); font-weight: 600; white-space: nowrap; }
 .flash.busy { display: flex; align-items: center; gap: 14px; border-color: var(--accent); }
 .spinner { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent-bright); animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
