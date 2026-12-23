@@ -176,7 +176,9 @@ phone ──encrypted reading──► mailbox on Vercel ◄──collects every
 **Set it up once** (also on the *Publish* page):
 
 1. In Vercel, open the project → **Storage** → create an **Upstash for Redis** database (the free plan is enough) and
-   connect it to the project.
+   connect it to the project. Already used your free database? Share it: copy its `UPSTASH_REDIS_REST_URL` and
+   `UPSTASH_REDIS_REST_TOKEN` into the project's **Settings → Environment Variables** (Production) instead. Everything
+   this app stores there starts with `healthdash:`, so it stays apart from your other project.
 2. *Publish → Settings*: fill in the site address, tick **Phone app**, save, then **Build and deploy**. If the deploy
    complains about `schedules`, run `npm i -g vercel@latest`.
 3. On each iPhone (iOS 16.4 or newer), open `https://health.jascui.com/bp/` **in Safari** → Share → **Add to Home

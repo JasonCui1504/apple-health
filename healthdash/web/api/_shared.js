@@ -1,6 +1,7 @@
 // Shared by api/phone.js and api/remind.js. No packages needed: only what Node has built in.
 //
 // What the online database (Upstash Redis) holds, per person. "box" is a scrambled name.
+// Every name really starts with "healthdash:", so the database can be shared with another project.
 //   box:<box>    readings waiting for the Mac to collect. Encrypted on the phone; unreadable here.
 //   dev:<box>    each phone's reminder settings (times, time zone, language, where to push)
 //   day:<box>    the date of the latest reading, so nobody is reminded after measuring
@@ -14,6 +15,7 @@ const b64u = (bytes) => Buffer.from(bytes).toString("base64url");
 const sha256 = (text) => crypto.createHash("sha256").update(text).digest("hex");
 
 // ---- database -----------------------------------------------------------------------
+const PREFIX = "healthdash:";
 class NotSetUp extends Error {}
 
 async function redis(...commands) {
@@ -21,7 +23,8 @@ async function redis(...commands) {
   const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
   if (!url || !token) throw new NotSetUp("no database connected");
   const r = await fetch(url.replace(/\/$/, "") + "/pipeline", {
-    method: "POST", headers: { Authorization: "Bearer " + token }, body: JSON.stringify(commands),
+    method: "POST", headers: { Authorization: "Bearer " + token }, // In every command we use, the second word is the name of the thing.
+    body: JSON.stringify(commands.map(([command, name, ...rest]) => [command, PREFIX + name, ...rest])),
   });
   if (!r.ok) throw new Error("database answered " + r.status);
   return (await r.json()).map((x) => {

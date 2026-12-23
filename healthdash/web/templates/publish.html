@@ -57,7 +57,7 @@
   {% endif %}
   <details {{ 'open' if not settings.phone_app or phone.problem }} style="margin-top:14px"><summary>How to set it up</summary>
     <ol>
-      <li>In <b>Vercel</b>, open the website's project → <b>Storage</b> → <b>Create Database</b> → <b>Upstash for Redis</b> (the free plan is enough) and connect it to the project.</li>
+      <li>In <b>Vercel</b>, open the website's project → <b>Storage</b> → <b>Create Database</b> → <b>Upstash for Redis</b> (the free plan is enough) and connect it to the project. Already have an Upstash database? It can be shared: copy its <code>UPSTASH_REDIS_REST_URL</code> and <code>UPSTASH_REDIS_REST_TOKEN</code> into the project's <b>Settings → Environment Variables</b> (Production) instead.</li>
       <li>Above, fill in the site address, tick <b>Phone app</b> and save. Then <b>Build and deploy</b>. If the deploy complains about <code>schedules</code>, update Vercel first: <code>npm i -g vercel@latest</code></li>
       <li>On each parent's <b>iPhone</b>, open <code>{{ phone_link }}</code> in Safari → Share → <b>Add to Home Screen</b>.</li>
       <li>Open it from the new icon, type their passphrase once, and turn on reminders.</li>

@@ -103,6 +103,8 @@ def test_readings_travel_from_the_phone_to_the_mac(website):
     second = {"type": "add", "id": "reading-2", "ts": "2026-03-01T19:30", "sys": 131, "dia": 84, "pulse": None}
     batch = [lock(first, "message-1", key), lock(second, "message-2", key)]
     assert ask(do="add", messages=batch, day="2026-03-01").status_code == 200
+    stored = httpx.get(website["address"] + "/_test").json()["redis"]
+    assert stored and all(name.startswith("healthdash:") for name in stored)   # safe to share the database
     assert "128" not in json.dumps([m["box"] for m in ask(do="pull").json()["messages"]])
 
     changed = []
