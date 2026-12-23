@@ -57,6 +57,17 @@ def english(text):
 
 templates.env.filters["english"] = english
 
+
+def static_version():
+    """
+    A number that changes whenever a file in web/static changes. It's added to the addresses of
+    the styling and scripts (style.css?v=...), so after an update the browser can't keep using old ones.
+    """
+    return max(int(file.stat().st_mtime) for file in (HERE / "static").iterdir())
+
+
+templates.env.globals["static_version"] = static_version
+
 # What happened the last few times we published (shown on the Publish page).
 PUBLISH_LOG = []
 

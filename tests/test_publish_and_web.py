@@ -202,3 +202,13 @@ def test_the_publish_page_shows_progress_and_the_result(home, monkeypatch):
     publish_and_watch()
     assert "disk is full" in client.get("/publish").text
     web.PUBLISH_LOG.clear()
+
+
+def test_an_update_reaches_the_browser(home):
+    """The browser keeps files it has seen, so their address has to change when they do."""
+    import re
+
+    page = TestClient(create_app(watch_inboxes=False)).get("/publish").text
+    files = re.findall(r'/static/[^"]+\.(?:css|js)[^"]*', page)
+    assert len(files) == 4
+    assert all(re.search(r"\?v=\d+$", file) for file in files), files
