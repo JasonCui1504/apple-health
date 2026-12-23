@@ -209,6 +209,6 @@ def test_an_update_reaches_the_browser(home):
     import re
 
     page = TestClient(create_app(watch_inboxes=False)).get("/publish").text
-    files = re.findall(r'/static/[^"]+\.(?:css|js)[^"]*', page)
+    files = re.findall(r'/static/[^"]+\.(?:css|js)\b[^"]*', page)
     assert len(files) == 4
     assert all(re.search(r"\?v=\d+$", file) for file in files), files
