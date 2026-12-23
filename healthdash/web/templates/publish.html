@@ -34,10 +34,36 @@
       <div class="field"><label for="deploy_command">Deploy command (run inside the output folder)</label><input type="text" id="deploy_command" name="deploy_command" value="{{ settings.deploy_command }}" placeholder="{{ 'Leave empty: uses vercel deploy --prod --yes' if vercel_linked else 'vercel deploy --prod --yes' }}">
         <p class="hint" style="margin-top:6px">{% if vercel_linked and not settings.deploy_command %}● The output folder is linked to Vercel, so it deploys with <code style="white-space:nowrap">vercel deploy --prod --yes</code>. Nothing to type.{% elif not deploy_command %}Link the output folder to Vercel once (see the README) and this fills itself in.{% endif %}</p></div>
       <label class="check" style="margin-bottom:14px"><input type="checkbox" name="auto_publish" value="1" {{ 'checked' if settings.auto_publish }}> Rebuild and deploy automatically whenever data changes (imports, readings, goals, passphrases)</label>
+      <label class="check" style="margin-bottom:14px"><input type="checkbox" name="phone_app" value="1" {{ 'checked' if settings.phone_app }}> Phone app for recording blood pressure, with reminders (set up below)</label>
       <div><button class="btn" type="submit">Save settings</button></div>
     </form>
   </section>
 </div>
+<section class="panel" id="phone" style="margin-top:18px">
+  {% set phone_link = (settings.site_url or 'https://health.jascui.com').rstrip('/') ~ '/bp/' %}
+  <h2>Phone app</h2>
+  <p class="hint">Your parents type in a reading on their phone and it arrives here within a couple of minutes (while HealthDash is running). Readings are encrypted on the phone; the website can't read them.</p>
+  {% if settings.phone_app %}
+  {% if phone.problem %}<div class="flash err" role="status"><span class="icon">▲</span>{{ phone.problem }}</div>
+  {% elif phone.at %}<div class="flash ok" role="status"><span class="icon">●</span>Working. Last checked {{ phone.at }}.</div>
+  {% else %}<div class="flash" role="status"><span class="icon">●</span>Checks for the first time within 2 minutes.</div>{% endif %}
+  <table><tbody>
+    {% for s in status if not s.problem %}
+    {% set phones = phone.phones.get(s.id, []) %}
+    <tr><td>{{ s.name }}</td><td>{% if not phones %}<span class="muted">No phone set up yet</span>{% endif %}
+      {% for p in phones %}{% if p.on %}● Reminders at {{ p.times|join(' and ') }}{% else %}<span class="muted">▲ Phone set up, reminders off</span>{% endif %}{{ '; ' if not loop.last }}{% endfor %}</td></tr>
+    {% endfor %}
+  </tbody></table>
+  {% endif %}
+  <details {{ 'open' if not settings.phone_app or phone.problem }} style="margin-top:14px"><summary>How to set it up</summary>
+    <ol>
+      <li>In <b>Vercel</b>, open the website's project → <b>Storage</b> → <b>Create Database</b> → <b>Upstash for Redis</b> (the free plan is enough) and connect it to the project.</li>
+      <li>Above, fill in the site address, tick <b>Phone app</b> and save. Then <b>Build and deploy</b>. If the deploy complains about <code>schedules</code>, update Vercel first: <code>npm i -g vercel@latest</code></li>
+      <li>On each parent's <b>iPhone</b>, open <code>{{ phone_link }}</code> in Safari → Share → <b>Add to Home Screen</b>.</li>
+      <li>Open it from the new icon, type their passphrase once, and turn on reminders.</li>
+    </ol>
+  </details>
+</section>
 <section class="panel" id="test" style="margin-top:18px">
   <h2>Test a passphrase</h2>
   <p class="hint">If a passphrase doesn't open a dashboard on the website, type it here exactly as it was typed there. This checks it against the site last built on this Mac{% if built_at %} ({{ built_at }}){% endif %} and against each profile.</p>

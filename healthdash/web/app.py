@@ -29,7 +29,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from healthdash import config, db, publish, settings
+from healthdash import config, db, phone, publish, settings
 from healthdash.analysis import load_person_data
 from healthdash.goals import edit_page_rows, goals_from_form
 from healthdash.importer import FILE_TYPES, JOBS, start_import_in_background, start_inbox_watcher
@@ -424,6 +424,7 @@ def publish_page(request: Request, done: int = 0, check=None):
         built_at = datetime.fromtimestamp(manifest.stat().st_mtime).strftime("%b %-d, %-I:%M %p")
     return show_page(request, "publish.html", status=status, settings=settings.load(), log=last, done=done,
                      site_dir=str(config.site_dir()), built_at=built_at, check=check, active="publish",
+                     phone=phone.STATUS,
                      deploy_command=deploy_command(), vercel_linked=(config.site_dir() / ".vercel").is_dir(),
                      waiting=AUTO_PUBLISH["waiting"] or AUTO_PUBLISH["wanted"].is_set())
 
@@ -449,9 +450,9 @@ def publish_now(deploy: str = Form("")):
 
 
 def save_publish_settings(auto_publish: str = Form(""), deploy_command: str = Form(""),
-                          site_url: str = Form("")):
+                          site_url: str = Form(""), phone_app: str = Form("")):
     settings.save({"auto_publish": bool(auto_publish), "deploy_command": deploy_command.strip(),
-                   "site_url": site_url.strip()})
+                   "site_url": site_url.strip(), "phone_app": bool(phone_app)})
     return go_to("/publish")
 
 
@@ -496,5 +497,6 @@ def create_app(watch_inboxes=True):
             app.add_api_route(address, function, methods=[method], response_class=answer_kind)
     if watch_inboxes:
         start_inbox_watcher(when_imported=after_data_changes)
+        phone.start_phone_helper(when_changed=after_data_changes)
     start_auto_publisher()
     return app

@@ -43,6 +43,7 @@ Dad's iPhone ──export.zip──► shared iCloud folder ──► your Mac (
   outgoing connections (iCloud sync, deploying the site).
 * **The website only holds ciphertext.** Each person's dashboard is encrypted with *their* passphrase
   (AES-256-GCM, PBKDF2 600k) before it leaves the Mac, and decrypted in their browser. Raw data is never uploaded.
+  Readings typed into the optional [phone app](#the-phone-app-recording-blood-pressure) travel encrypted too.
 
 ## Quick start (Mac)
 
@@ -157,6 +158,43 @@ is a typo, or right but newer than the site (then Build and deploy again). *Prof
 offline, so use the random 6-word suggestion (~51 bits, with 600k PBKDF2 rounds per guess), not something memorable.
 For a login in front of it as well, put the site behind Cloudflare Access (needs jascui.com DNS on Cloudflare).
 
+## The phone app (recording blood pressure)
+
+| | | |
+|---|---|---|
+| ![Recording](docs/screenshots/phone-app-record.png) | ![Main screen](docs/screenshots/phone-app-home.png) | ![Settings](docs/screenshots/phone-app-settings.png) |
+
+A small app for the parents' phones at `health.jascui.com/bp/`, in Chinese or English. It opens on a big number
+pad: type the numbers off the cuff (it moves to the next box by itself) and press Save. It shows days in a row, sends
+a daily reminder, and sends a second one in the evening if they forgot. Nobody is reminded on a day they've already
+recorded in the app. Without internet, readings wait on the phone and go later.
+
+```
+phone ──encrypted reading──► mailbox on Vercel ◄──collects every 2 minutes── your Mac
+```
+
+**Set it up once** (also on the *Publish* page):
+
+1. In Vercel, open the project → **Storage** → create an **Upstash for Redis** database (the free plan is enough) and
+   connect it to the project.
+2. *Publish → Settings*: fill in the site address, tick **Phone app**, save, then **Build and deploy**. If the deploy
+   complains about `schedules`, run `npm i -g vercel@latest`.
+3. On each iPhone (iOS 16.4 or newer), open `https://health.jascui.com/bp/` **in Safari** → Share → **Add to Home
+   Screen**. WeChat's built-in browser can't do this.
+4. Open it **from the new icon**, type that person's passphrase once, and turn on reminders. *Settings → Send a test
+   notification* checks that they arrive.
+
+Readings appear on the dashboard within a couple of minutes while HealthDash is running on the Mac; otherwise they
+wait in the mailbox. Tick automatic publishing too if the website's dashboard should show them.
+
+**What the website can see:** the readings are locked on the phone (AES-256-GCM) with a key only the phone and the
+Mac have, and are removed once the Mac has saved them. The mailbox does hold, unlocked: the date of the latest reading,
+reminder times, time zone, language and the phone's notification address. That's what it takes to send reminders.
+Changing a passphrase doesn't disconnect phones that are already set up.
+
+**Timing:** Vercel's free plan checks every 15 minutes, so a reminder can be up to 30 minutes late; while the Mac is
+on, it's within about 2 minutes.
+
 ## Security notes
 
 * Local server: `127.0.0.1` only, no accounts needed (it's your Mac).
@@ -181,6 +219,8 @@ healthdash/
   report.py                the doctor report: what goes in it, and drawing the PDF
   payload.py               everything one dashboard shows, as one dictionary
   publish.py               builds the encrypted website
+  phone.py                 collects the readings typed into the phone app
+  web/phone/, web/api/     the phone app, and the mailbox + reminders that run on Vercel
   web/app.py               the local dashboard (one function per page)
   web/templates, static    page layouts, styling, charts
   cli.py                   `healthdash serve / import / publish / demo`

@@ -49,6 +49,9 @@ code is written to match: no classes, no clever tricks. It's just **functions**
 | `explanations.py` | The text in the little **?** bubbles, in English and Chinese. One entry per "?" (`card_bp`, `goal_steps`, `chart_sleep`...). | Rewording an explanation. |
 | `language.py` | `both(english, chinese)`, plus the Chinese words for blood pressure categories, months and times. | Rarely. |
 | `publish.py` | Builds the website folder and encrypts each person's data with their passphrase. | Rarely. |
+| `phone.py` | Collects the readings typed into the phone app from the website's mailbox, unlocks them and saves them. | Rarely. |
+| `web/phone/` | The phone app. `words.js` has every sentence, English then Chinese; `phone.js` draws the screens; `sw.js` shows the reminders. | Rewording something: `words.js`. |
+| `web/api/` | Runs on Vercel, not on the Mac: the mailbox (`phone.js`) and sending reminders (`remind.js`). | Rarely. |
 | `web/app.py` | One function per page. The `ROUTES` list at the bottom connects web addresses to functions. | A new page or form. |
 | `web/static/app.js`, `charts.js`, `style.css` | What the dashboard looks like (JavaScript and CSS). | Look and feel. |
 | `cli.py` | The `healthdash ...` commands, including the demo. | Rarely. |
@@ -63,7 +66,9 @@ code is written to match: no classes, no clever tricks. It's just **functions**
    are new.
 2. **iHealth blood pressure:** if the iHealth app syncs to Apple Health, readings arrive with the export
    (step 1). Otherwise, export a CSV from iHealth and upload it on the Data page.
-3. **By hand:** Data page → *Add a reading*: date and time, top and bottom numbers, pulse (optional),
+3. **Phone app:** Mom or Dad types a reading on their phone. It's locked there, waits in the website's
+   mailbox, and `phone.py` collects it within 2 minutes. See the README to set it up.
+4. **By hand:** Data page → *Add a reading*: date and time, top and bottom numbers, pulse (optional),
    and tags like "coffee" or "stressed".
 
 Everything stays on the Mac in `~/HealthDash`. The website only ever gets an encrypted copy.

@@ -1,0 +1,435 @@
+// The phone app. One screen at a time is drawn into <main id="app">.
+//
+//   readings are saved on this phone first, then locked (encrypted) and sent to the website's
+//   mailbox, where the Mac at home collects them. No internet? They wait here and go later.
+(function () {
+  "use strict";
+  const { two, dayOf, daysAgo, streak } = self.Store;
+  const app = document.getElementById("app");
+  const fresh = () => ({ lang: (navigator.language || "zh").toLowerCase().startsWith("en") ? "en" : "zh",
+    token: null, key: null, device: null, readings: [], queue: [], on: false, times: ["08:00", "19:00"], second: true, asked: false });
+  let state = fresh(), screen = "", skipInstall = false, installPrompt = null, trouble = false, vapidKey = null;
+
+  const t = (name, n) => self.say(state.lang, name, n);
+  const save = () => self.Store.save(state);
+  const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const toBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+
+  // h("button.big", {onclick: ...}, "Save")  ->  <button class="big">Save</button>
+  function h(kind, props, ...children) {
+    const [tag, ...classes] = kind.split(".");
+    const node = document.createElement(tag);
+    if (classes.length) node.className = classes.join(" ");
+    for (const [k, v] of Object.entries(props || {})) {
+      if (k.startsWith("on") || k === "value" || k === "checked" || k === "disabled") node[k] = v;
+      else if (v !== null && v !== undefined) node.setAttribute(k, v);
+    }
+    node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+    return node;
+  }
+  function show(name, ...children) {
+    const moved = screen !== name;
+    screen = name;
+    document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+    app.className = name;
+    app.replaceChildren(...children.flat().filter(Boolean));
+    if (moved) scrollTo(0, 0);
+  }
+
+  // ---- talking to the website ------------------------------------------------------
+  async function ask(body) {
+    const r = await fetch("/api/phone", {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + state.token }, body: JSON.stringify(body),
+    });
+    if (!r.ok) { const e = new Error("answer " + r.status); e.answered = true; throw e; }
+    return r.json();
+  }
+
+  async function lock(message) {
+    const id = newId(), iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await crypto.subtle.importKey("raw", toBytes(state.key), "AES-GCM", false, ["encrypt"]);
+    const ct = new Uint8Array(await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: new TextEncoder().encode("healthdash-phone-v1:" + id) },
+      key, new TextEncoder().encode(JSON.stringify(message))));
+    return { id, box: btoa(String.fromCharCode(...iv, ...ct)) };
+  }
+
+  let sending = false;
+  async function sendWaiting() {
+    if (sending || !state.token || !state.queue.length) return;
+    sending = true;
+    try {
+      while (state.queue.length) {
+        const batch = state.queue.slice(0, 50);
+        const days = state.readings.map((r) => r.ts.slice(0, 10)).sort();
+        await ask({ do: "add", messages: batch, day: days.pop() });
+        state.queue = state.queue.filter((m) => !batch.includes(m));
+        await save();
+      }
+      trouble = false;
+    } catch (e) { trouble = !!e.answered; }   // stays in the queue; tried again later
+    sending = false;
+    if (screen === "home") home();
+  }
+
+  // ---- reminders ------------------------------------------------------------------
+  const canNotify = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const helper = () => navigator.serviceWorker.register("/bp/sw.js", { scope: "/bp/" });
+
+  async function helperReady() {
+    const r = await helper();
+    if (r.active) return r;
+    const worker = r.installing || r.waiting;
+    await new Promise((resolve, reject) => {
+      worker.addEventListener("statechange", () => {
+        if (worker.state === "activated") resolve();
+        if (worker.state === "redundant") reject(new Error("helper didn't start"));
+      });
+      if (worker.state === "activated") resolve();
+    });
+    return r;
+  }
+
+  async function subscription() {
+    const r = await helperReady();
+    vapidKey = vapidKey || (await ask({ do: "key" })).key;
+    let sub = await r.pushManager.getSubscription();
+    if (sub && state.vapid !== vapidKey) { await sub.unsubscribe(); sub = null; }   // the website's key changed
+    if (!sub) sub = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(vapidKey) });
+    state.vapid = vapidKey;
+    return sub.toJSON();
+  }
+
+  // Tell the website the current choice. Throws if it can't be reached.
+  async function syncReminders() {
+    const sub = state.on ? await subscription() : null;
+    await ask({ do: "settings", device: state.device, on: state.on, times: state.second ? state.times : state.times.slice(0, 1),
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone, lang: state.lang, sub });
+    await save();
+  }
+
+  // Turn reminders on. Must be called straight from a tap (iPhones insist). Returns a message if it fails.
+  async function turnOn() {
+    if (!canNotify()) return t("unsupported");
+    if ((await Notification.requestPermission()) !== "granted") return t("blocked");
+    state.on = true;
+    try { await syncReminders(); return ""; } catch (e) { state.on = false; await save(); return t("remind_failed"); }
+  }
+
+  // ---- setting up -------------------------------------------------------------------
+  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isAndroid = /Android/.test(navigator.userAgent);
+
+  const languageButtons = (after) => h("div.languages", { role: "group", "aria-label": "语言 Language" },
+    [["zh", "中文"], ["en", "English"]].map(([code, label]) =>
+      h("button" + (state.lang === code ? ".on" : ""), { type: "button", "aria-pressed": String(state.lang === code),
+        onclick: async () => { state.lang = code; await save(); after(); if (state.token) syncReminders().catch(() => {}); } }, label)));
+
+  function wechat() {
+    show("setup", languageButtons(wechat), h("h1", null, t("wechat_title")), h("p", null, t("wechat_text")));
+  }
+
+  function install() {
+    const steps = isApple
+      ? h("ol", null, h("li", null, t("install_1")), h("li", null, t("install_2")), h("li", null, t("install_3")))
+      : installPrompt ? h("button.big", { onclick: async () => { installPrompt.prompt(); installPrompt = null; } }, t("install_button"))
+        : h("p", null, t("install_android"));
+    show("setup", languageButtons(install), h("h1", null, t("install_title")), h("p", null, t("install_text")), steps,
+      h("button.plain", { onclick: () => { skipInstall = true; route(); } }, t("skip_install")));
+  }
+
+  async function openBlob(blob, pass) {
+    const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
+    const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: toBytes(blob.salt), iterations: blob.iter, hash: "SHA-256" },
+      base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: toBytes(blob.iv), additionalData: new TextEncoder().encode(blob.aad) }, key, toBytes(blob.ct));
+    return JSON.parse(await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+  }
+
+  // Finds the dashboard this passphrase opens, and takes the mailbox keys out of it.
+  async function connect(typed) {
+    const get = async (f) => { const r = await fetch("/data/" + f, { cache: "no-store" }); if (!r.ok) throw new Error(f); return r.json(); };
+    const blobs = await Promise.all((await get("manifest.json")).files.map(get));
+    // Also try it the way we write them: "Maple orbit cactus" -> "maple-orbit-cactus"
+    for (const pass of new Set([typed.trim(), typed.trim().toLowerCase().split(/[\s-]+/).join("-")])) {
+      for (const blob of blobs) {
+        let payload;
+        try { payload = await openBlob(blob, pass); } catch (e) { continue; }
+        if (!payload.phone) return "pass_old";
+        state.token = payload.phone.token;
+        state.key = payload.phone.key;
+        state.device = newId();
+        // Start with what's already known, so days in a row carry over.
+        state.readings = payload.bp_sessions.slice(-200).map((s) => ({ id: null, ts: s.ts, sys: s.sys, dia: s.dia, pulse: s.pulse }));
+        await save();
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+        return "";
+      }
+    }
+    return "pass_wrong";
+  }
+
+  function passphrase() {
+    const box = h("input", { id: "pass", type: "text", autocomplete: "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false" });
+    const error = h("p.error", { role: "alert" });
+    const button = h("button.big", { type: "submit" }, t("pass_button"));
+    const form = h("form", { onsubmit: async (e) => {
+      e.preventDefault();
+      if (!box.value.trim()) return;
+      button.disabled = true; button.textContent = t("pass_wait"); error.textContent = "";
+      let problem;
+      try { problem = await connect(box.value); } catch (x) { problem = "pass_offline"; }
+      if (!problem) return route();
+      button.disabled = false; button.textContent = t("pass_button"); error.textContent = t(problem);
+    } }, h("label", { for: "pass" }, t("pass_label")), box, button, error);
+    show("setup", languageButtons(passphrase), h("h1", null, t("pass_title")), h("p", null, t("pass_text")), form);
+  }
+
+  function askReminders() {
+    const time = h("input", { id: "first", type: "time", value: state.times[0] });
+    const error = h("p.error", { role: "alert" });
+    const done = async () => { state.asked = true; await save(); route(); };
+    const yes = h("button.big", { onclick: async () => {
+      state.times[0] = time.value || state.times[0];
+      yes.disabled = true;
+      const problem = await turnOn();
+      yes.disabled = false;
+      if (problem) error.textContent = problem; else done();
+    } }, t("remind_yes"));
+    show("setup", h("h1", null, t("remind_title")), h("p", null, t("remind_text")),
+      h("label", { for: "first" }, t("first_time")), time, yes, h("button.plain", { onclick: done }, t("remind_no")), error);
+  }
+
+  // ---- recording --------------------------------------------------------------------
+  const PARTS = ["sys", "dia", "pulse"];
+  let typed, part, when;
+  // A number starting with 1 or 2 has three digits (128), any other has two (82).
+  const complete = (s) => s.length === (/^[12]/.test(s) ? 3 : 2);
+
+  function startRecord() { typed = { sys: "", dia: "", pulse: "" }; part = "sys"; when = ""; record(); }
+
+  function press(key) {
+    if (key === "erase") {
+      if (!typed[part] && part !== "sys") part = PARTS[PARTS.indexOf(part) - 1];
+      typed[part] = typed[part].slice(0, -1);
+    } else {
+      if (complete(typed[part])) typed[part] = "";   // typing over a finished number starts it again
+      if (!typed[part] && key === "0") return;
+      typed[part] += key;
+      if (complete(typed[part]) && part !== "pulse") {
+        const next = PARTS[PARTS.indexOf(part) + 1];
+        if (!typed[next]) part = next;
+      }
+    }
+    record();
+  }
+
+  function problemWith(sys, dia, pulse, at) {
+    if (!(sys >= 50 && sys <= 300)) return ["err_sys", "sys"];
+    if (!(dia >= 30 && dia <= 200)) return ["err_dia", "dia"];
+    if (typed.pulse && !(pulse >= 25 && pulse <= 250)) return ["err_pulse", "pulse"];
+    if (dia >= sys) return ["err_order", "sys"];
+    if (at > new Date(Date.now() + 60000)) return ["err_when", part];
+    return null;
+  }
+
+  let saving = false;
+  async function saveReading() {
+    if (saving) return;
+    const at = when ? new Date(when) : new Date();
+    const sys = Number(typed.sys), dia = Number(typed.dia), pulse = Number(typed.pulse) || null;
+    const problem = problemWith(sys, dia, pulse, at);
+    if (problem) { part = problem[1]; return record(t(problem[0])); }
+    saving = true;
+    const before = { readings: state.readings, queue: state.queue };
+    try {
+      const reading = { id: newId(), ts: dayOf(at) + "T" + two(at.getHours()) + ":" + two(at.getMinutes()), sys, dia, pulse };
+      const message = await lock({ type: "add", ...reading });
+      state.readings = [...state.readings, reading].sort((a, b) => (a.ts < b.ts ? -1 : 1)).slice(-400);
+      state.queue = [...state.queue, message];
+      await save();
+      if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+      home(reading);
+      sendWaiting();
+    } catch (e) {
+      Object.assign(state, before);
+      record(t("err_store"));
+    } finally { saving = false; }
+  }
+
+  function record(error) {
+    const boxes = PARTS.map((p) => h("button.number" + (p === part ? ".now" : ""), {
+      type: "button", "aria-label": t(p) + " " + (typed[p] || "–"), "aria-pressed": String(p === part), onclick: () => { part = p; record(); } },
+    h("span.name", null, t(p)), h("span.value", null, typed[p] || "–"), h("span.hint", null, t(p + "_hint"))));
+    const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "erase"].map((k) => (k === "" ? h("span")
+      : h("button.key", { type: "button", "aria-label": k === "erase" ? t("erase") : k, onclick: () => press(k) }, k === "erase" ? "⌫" : k)));
+    const now = new Date();
+    const time = when
+      ? h("div.when", null, h("label", { for: "when" }, t("when_label")),
+        h("input", { id: "when", type: "datetime-local", value: when, onchange: (e) => { when = e.target.value; record(); } }))
+      : h("button.plain", { type: "button", onclick: () => { when = dayOf(now) + "T" + two(now.getHours()) + ":" + two(now.getMinutes()); record(); } },
+        t("when_now") + " · " + t("when_change"));
+    const ready = complete(typed.sys) && complete(typed.dia);
+    show("record", topBar(t("record_title"), state.readings.length ? () => home() : null),
+      h("div.numbers", null, boxes), h("p.error", { role: "alert" }, error || ""), h("div.keys", null, keys), time,
+      h("button.big", { type: "button", disabled: !ready, onclick: saveReading }, t("save")));
+  }
+
+  document.addEventListener("keydown", (e) => {   // a real keyboard works too
+    if (screen !== "record" || e.target.tagName === "INPUT" || e.metaKey || e.ctrlKey) return;
+    if (/^[0-9]$/.test(e.key)) press(e.key);
+    else if (e.key === "Backspace") press("erase");
+  });
+
+  // ---- main screen ------------------------------------------------------------------
+  // The same limits as bp_category in analysis.py, plus a gentle note for low readings.
+  function level(sys, dia) {
+    if (sys > 180 || dia > 120) return "critical";
+    if (sys >= 140 || dia >= 90) return "serious";
+    if (sys >= 130 || dia >= 80) return "warning";
+    if (sys >= 120) return "elevated";
+    return sys < 90 ? "low" : "good";
+  }
+  const badge = (l) => h("span.badge." + l, null, t(l));
+
+  const topBar = (title, back) => h("header", null,
+    back ? h("button.icon", { type: "button", "aria-label": t("back"), onclick: back }, "‹") : h("span.icon"),
+    h("h1", null, title),
+    screenIsSettings() ? h("span.icon") : h("button.open-settings", { type: "button", onclick: () => { settingsOpen = true; settings(); } }, t("settings")));
+  let settingsOpen = false;
+  const screenIsSettings = () => settingsOpen;
+
+  function dayName(ts) {
+    const day = ts.slice(0, 10);
+    if (day === daysAgo(0)) return t("today");
+    if (day === daysAgo(1)) return t("yesterday");
+    return new Date(day + "T12:00").toLocaleDateString(state.lang === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric" });
+  }
+
+  async function remove(reading) {
+    if (!confirm(t("remove_ask"))) return;
+    const message = await lock({ type: "delete", id: reading.id });
+    state.readings = state.readings.filter((r) => r !== reading);
+    state.queue = [...state.queue, message];
+    await save();
+    home();
+    sendWaiting();
+  }
+
+  let justSaved = null;
+  function home(saved) {
+    if (saved) justSaved = saved;
+    if (justSaved && !state.readings.includes(justSaved)) justSaved = null;
+    const list = state.readings, days = streak(list);
+    const doneToday = list.some((r) => r.ts.slice(0, 10) === daysAgo(0));
+    const cheer = !doneToday ? (days ? t("streak_wait", days) : t("streak_0"))
+      : days >= 7 ? t("streak_week", days) : days >= 2 ? t("streak_n", days) : t("streak_1");
+
+    const week = [6, 5, 4, 3, 2, 1, 0].map((n) => {
+      const day = daysAgo(n), done = list.some((r) => r.ts.slice(0, 10) === day);
+      const name = new Date(day + "T12:00").toLocaleDateString(state.lang === "zh" ? "zh-CN" : "en-US", { weekday: "narrow" });
+      return h("li" + (done ? ".done" : "") + (n === 0 ? ".today" : ""), null, h("span.dot", { "aria-hidden": "true" }, done ? "✓" : ""), h("span", null, name));
+    });
+
+    const shown = justSaved || list.filter((r) => r.ts.slice(0, 10) === daysAgo(0)).pop();
+    const result = shown && h("section.card.result", { role: "status" },
+      h("div.reading", null, shown.sys + "/" + shown.dia), badge(level(shown.sys, shown.dia)),
+      h("p", null, t("say_" + level(shown.sys, shown.dia))));
+
+    const recentWeek = list.filter((r) => r.ts.slice(0, 10) >= daysAgo(6));
+    const mean = (k) => Math.round(recentWeek.reduce((sum, r) => sum + r[k], 0) / recentWeek.length);
+    const waiting = state.queue.length > 0;
+    const button = h("button.big" + (doneToday ? ".second" : ""), { type: "button", onclick: startRecord }, t(doneToday ? "again" : "record"));
+
+    show("home", topBar(t(doneToday ? "done_today" : "not_today")),
+      result, h("section.card", null, h("p.cheer", null, cheer), h("ul.week", { "aria-label": t("last_week") }, week)), button,
+      justSaved || waiting ? h("p.sent", { role: "status" }, !waiting ? "✓ " + t("sent") : t(trouble ? "trouble" : "waiting")) : null,
+      recentWeek.length > 1 ? h("section.card.average", null, h("span", null, t("average")), h("strong", null, mean("sys") + "/" + mean("dia"))) : null,
+      list.length ? h("h2", null, t("recent")) : null,
+      h("ul.list", null, list.slice(-14).reverse().map((r) => h("li", null,
+        h("span.day", null, dayName(r.ts), h("small", null, r.ts.slice(11, 16))),
+        h("strong", null, r.sys + "/" + r.dia), badge(level(r.sys, r.dia)),
+        r.id ? h("button.plain", { type: "button", onclick: () => remove(r) }, t("remove")) : h("span")))),
+      h("p.small", null, t("medical")));
+  }
+
+  // ---- settings ---------------------------------------------------------------------
+  // For when the wrong person's passphrase was typed. Never throws away an unsent reading.
+  async function switchPerson() {
+    await sendWaiting();
+    if (state.queue.length) return settings(t("switch_wait"), true);
+    if (!confirm(t("switch_ask"))) return;
+    state.on = false;
+    try { await syncReminders(); } catch (e) { return settings(t("remind_failed"), true); }   // or they'd keep coming
+    state = Object.assign(fresh(), { lang: state.lang });
+    await save();
+    settingsOpen = false; skipInstall = true;
+    route();
+  }
+
+  function settings(note, isError) {
+    if (!note && state.on && !(canNotify() && Notification.permission === "granted")) { note = t("blocked"); isError = true; }
+    const redraw = () => settings();
+    // Saves a change; if the website can't be told, puts it back so the screen never lies.
+    const change = async (fields) => {
+      const old = { on: state.on, times: state.times, second: state.second };
+      Object.assign(state, fields);
+      let problem = "";
+      if (fields.on) problem = await turnOn();
+      else { try { await syncReminders(); } catch (e) { problem = t("remind_failed"); } }
+      if (problem) { Object.assign(state, old); await save(); }
+      if (settingsOpen) settings(problem || t("saved"), !!problem);
+    };
+    const toggle = (id, label, checked, onchange) => h("label.toggle", { for: id }, h("span", null, label),
+      h("input", { id, type: "checkbox", role: "switch", checked, onchange: (e) => { e.target.disabled = true; onchange(e.target.checked); } }));
+    const time = (id, label, index) => h("label.toggle", { for: id }, h("span", null, label),
+      h("input", { id, type: "time", value: state.times[index], onblur: (e) => {   // on leaving: iPhones report every turn of the wheel
+        if (!e.target.value || e.target.value === state.times[index]) return;
+        const times = [...state.times]; times[index] = e.target.value; change({ times });
+      } }));
+    show("settings", topBar(t("settings"), () => { settingsOpen = false; route(); }),
+      h("section.card", null, h("h2", null, t("language")), languageButtons(redraw)),
+      h("section.card", null, h("h2", null, t("reminders")),
+        toggle("on", t("reminders_on"), state.on, (on) => change({ on })),
+        state.on ? [time("t1", t("first_time"), 0), toggle("second", t("second_on"), state.second, (second) => change({ second })),
+          state.second ? time("t2", t("second_time"), 1) : null, h("p.small", null, t("punctual")),
+          h("button.big.second", { type: "button", onclick: async (e) => {
+            e.target.disabled = true;
+            try { await ask({ do: "test", device: state.device }); settings(t("test_sent")); } catch (x) { settings(t("remind_failed"), true); }
+          } }, t("test"))] : null,
+        h("p" + (isError ? ".error" : ".sent"), { role: "status" }, note || "")),
+      h("button.plain", { type: "button", onclick: switchPerson }, t("switch_person")));
+  }
+
+  // ---- which screen? ------------------------------------------------------------------
+  function route() {
+    if (/MicroMessenger/i.test(navigator.userAgent)) return wechat();
+    if (!state.token) return (isApple || isAndroid) && !standalone() && !skipInstall ? install() : passphrase();
+    if (!state.asked) return askReminders();
+    // Straight to the number pad if today isn't done yet.
+    if (state.readings.some((r) => r.ts.slice(0, 10) === daysAgo(0))) return home();
+    startRecord();
+  }
+
+  let openedOn = daysAgo(0);
+  function wakeUp() {
+    if (document.visibilityState !== "visible") return;
+    if (openedOn !== daysAgo(0)) {   // left open overnight
+      openedOn = daysAgo(0); justSaved = null;
+      if (screen === "home") route();
+    }
+    sendWaiting();
+  }
+  document.addEventListener("visibilitychange", wakeUp);
+  addEventListener("online", wakeUp);
+  addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; if (screen === "setup" && !state.token && !skipInstall) route(); });
+
+  (async function start() {
+    try { state = Object.assign(fresh(), await self.Store.load()); } catch (e) { /* first visit, or storage is off */ }
+    if ("serviceWorker" in navigator) helper().catch(() => {});
+    route();
+    sendWaiting();
+    if (state.token && state.asked) syncReminders().catch(() => {});   // keeps time zone and phone address current
+  })();
+})();
