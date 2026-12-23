@@ -176,30 +176,49 @@ def terminal_path():
     return TERMINAL_PATH
 
 
+# What publishing is doing right now, for the progress sign on the Publish page.
+# stage: None (nothing), "building" or "deploying".
+PROGRESS = {"stage": None, "started": 0.0}
+
+
 def publish_and_deploy(deploy=True, automatic=False):
     with PUBLISHING:
-        result = publish.build_site()
-        result["deploy"] = None
-        result["automatic"] = automatic
-        command = deploy_command()
-        if deploy and command:
-            try:
-                environment = dict(os.environ, PATH=path_for_commands())
-                finished = subprocess.run(shlex.split(command), cwd=result["out"], capture_output=True,
-                                          text=True, timeout=600, env=environment)
-                output = (finished.stdout + finished.stderr)[-3000:]
-                result["deploy"] = {"ok": finished.returncode == 0, "output": output}
-            except FileNotFoundError:
-                program = shlex.split(command)[0]
-                result["deploy"] = {"ok": False, "output": (
-                    "Couldn't find the program '" + program + "'. In Terminal, run:  which " + program + "\n"
-                    "then put the full path it prints at the start of the deploy command, for example:\n"
-                    "  /opt/homebrew/bin/" + program + " deploy --prod --yes")}
-            except (OSError, subprocess.TimeoutExpired) as error:
-                result["deploy"] = {"ok": False, "output": str(error)}
-        result["at"] = datetime.now().strftime("%b %-d, %-I:%M %p")
-        PUBLISH_LOG.append(result)
-        del PUBLISH_LOG[:-20]
+        PROGRESS.update(stage="building", started=time.time())
+        try:
+            return build_then_deploy(deploy, automatic)
+        except Exception as error:   # show it on the page, not only in the log
+            PUBLISH_LOG.append({"published": [], "skipped": [], "automatic": automatic,
+                                "at": datetime.now().strftime("%b %-d, %-I:%M %p"),
+                                "deploy": {"ok": False, "output": "Couldn't build the website: " + str(error)}})
+            raise
+        finally:
+            PROGRESS["stage"] = None
+
+
+def build_then_deploy(deploy, automatic):
+    result = publish.build_site()
+    result["deploy"] = None
+    result["automatic"] = automatic
+    command = deploy_command()
+    if deploy and command:
+        PROGRESS["stage"] = "deploying"
+        try:
+            environment = dict(os.environ, PATH=path_for_commands())
+            finished = subprocess.run(shlex.split(command), cwd=result["out"], capture_output=True,
+                                      text=True, timeout=600, env=environment)
+            output = (finished.stdout + finished.stderr)[-3000:]
+            result["deploy"] = {"ok": finished.returncode == 0, "output": output}
+        except FileNotFoundError:
+            program = shlex.split(command)[0]
+            result["deploy"] = {"ok": False, "output": (
+                "Couldn't find the program '" + program + "'. In Terminal, run:  which " + program + "\n"
+                "then put the full path it prints at the start of the deploy command, for example:\n"
+                "  /opt/homebrew/bin/" + program + " deploy --prod --yes")}
+        except (OSError, subprocess.TimeoutExpired) as error:
+            result["deploy"] = {"ok": False, "output": str(error)}
+    result["at"] = datetime.now().strftime("%b %-d, %-I:%M %p")
+    PUBLISH_LOG.append(result)
+    del PUBLISH_LOG[:-20]
     deployed = "no deploy command" if result["deploy"] is None else ("deployed" if result["deploy"]["ok"] else "DEPLOY FAILED")
     print(result["at"], "Published", ", ".join(result["published"]) or "nobody", "-", deployed, flush=True)
     return result
@@ -412,7 +431,7 @@ def delete_person(person_id: int, confirm: str = Form("")):
 # ---------------------------------------------------------------------------------
 # Publishing
 # ---------------------------------------------------------------------------------
-def publish_page(request: Request, done: int = 0, check=None):
+def publish_page(request: Request, check=None):
     status = []
     for person in db.get_people():
         status.append({"name": person["name"], "id": person["id"],
@@ -422,11 +441,10 @@ def publish_page(request: Request, done: int = 0, check=None):
     built_at = None
     if manifest.exists():
         built_at = datetime.fromtimestamp(manifest.stat().st_mtime).strftime("%b %-d, %-I:%M %p")
-    return show_page(request, "publish.html", status=status, settings=settings.load(), log=last, done=done,
+    return show_page(request, "publish.html", status=status, settings=settings.load(), log=last, progress=publish_progress(),
                      site_dir=str(config.site_dir()), built_at=built_at, check=check, active="publish",
                      phone=phone.STATUS,
-                     deploy_command=deploy_command(), vercel_linked=(config.site_dir() / ".vercel").is_dir(),
-                     waiting=AUTO_PUBLISH["waiting"] or AUTO_PUBLISH["wanted"].is_set())
+                     deploy_command=deploy_command(), vercel_linked=(config.site_dir() / ".vercel").is_dir())
 
 
 def check_passphrase(request: Request, passphrase: str = Form("")):
@@ -445,8 +463,26 @@ def check_passphrase(request: Request, passphrase: str = Form("")):
 
 
 def publish_now(deploy: str = Form("")):
-    publish_and_deploy(deploy=bool(deploy))
-    return go_to("/publish?done=1")
+    """Starts it in the background: the page shows how it's going (see publish_progress)."""
+    if PROGRESS["stage"] is None:
+        PROGRESS.update(stage="building", started=time.time())   # so the page shows it straight away
+        threading.Thread(target=publish_in_background, args=[bool(deploy)], daemon=True).start()
+    return go_to("/publish")
+
+
+def publish_in_background(deploy):
+    try:
+        publish_and_deploy(deploy=deploy)
+    except Exception as error:   # it's already on the Publish page
+        print("Publish failed:", error, flush=True)
+
+
+def publish_progress():
+    """Asked every 2 seconds by the Publish page."""
+    waiting = AUTO_PUBLISH["waiting"] or AUTO_PUBLISH["wanted"].is_set()
+    return {"stage": PROGRESS["stage"] or ("waiting" if waiting else "idle"),
+            "seconds": round(time.time() - PROGRESS["started"]) if PROGRESS["stage"] else 0,
+            "finished": PUBLISH_LOG[-1]["at"] + str(len(PUBLISH_LOG)) if PUBLISH_LOG else ""}
 
 
 def save_publish_settings(auto_publish: str = Form(""), deploy_command: str = Form(""),
@@ -481,6 +517,7 @@ ROUTES = [
     ("POST", "/p/{person_id}/delete", delete_person, None),
     ("GET", "/publish", publish_page, PAGE),
     ("POST", "/publish", publish_now, None),
+    ("GET", "/api/publish", publish_progress, None),
     ("POST", "/publish/settings", save_publish_settings, None),
     ("POST", "/publish/check", check_passphrase, PAGE),
 ]

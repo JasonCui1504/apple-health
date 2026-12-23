@@ -261,9 +261,11 @@
   function record(error) {
     const boxes = PARTS.map((p) => h("button.number" + (p === part ? ".now" : ""), {
       type: "button", "aria-label": t(p) + " " + (typed[p] || "–"), "aria-pressed": String(p === part), onclick: () => { part = p; record(); } },
-    h("span.name", null, t(p)), h("span.value", null, typed[p] || "–"), h("span.hint", null, t(p + "_hint"))));
+    h("span.name", null, t(p)),
+    h("span.value", null, typed[p], p === part && !complete(typed[p]) ? h("span.cursor", { "aria-hidden": "true" }) : null),
+    h("span.hint", null, t(p + "_hint"))));
     const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "erase"].map((k) => (k === "" ? h("span")
-      : h("button.key", { type: "button", "aria-label": k === "erase" ? t("erase") : k, onclick: () => press(k) }, k === "erase" ? "⌫" : k)));
+      : h("button.key" + (k === "erase" ? ".erase" : ""), { type: "button", "aria-label": k === "erase" ? t("erase") : k, onclick: () => press(k) }, k === "erase" ? "⌫" : k)));
     const now = new Date();
     const time = when
       ? h("div.when", null, h("label", { for: "when" }, t("when_label")),
@@ -271,9 +273,12 @@
       : h("button.plain", { type: "button", onclick: () => { when = dayOf(now) + "T" + two(now.getHours()) + ":" + two(now.getMinutes()); record(); } },
         t("when_now") + " · " + t("when_change"));
     const ready = complete(typed.sys) && complete(typed.dia);
+    const prompt = ready && complete(typed.pulse) ? "type_done" : "type_" + part;
     show("record", topBar(t("record_title"), state.readings.length ? () => home() : null),
-      h("div.numbers", null, boxes), h("p.error", { role: "alert" }, error || ""), h("div.keys", null, keys), time,
-      h("button.big", { type: "button", disabled: !ready, onclick: saveReading }, t("save")));
+      h("p.prompt" + (error ? ".error" : ""), { role: error ? "alert" : "status" }, error || t(prompt)),
+      h("div.numbers", null, boxes), time,
+      h("button.big", { type: "button", disabled: !ready, onclick: saveReading }, t("save")),
+      h("div.keys", { role: "group", "aria-label": t("keyboard") }, keys));
   }
 
   document.addEventListener("keydown", (e) => {   // a real keyboard works too

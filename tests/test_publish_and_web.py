@@ -159,3 +159,46 @@ def test_a_missing_deploy_program_says_how_to_fix_it(home):
     settings.save({"deploy_command": "no-such-program-here deploy"})
     output = web.publish_and_deploy()["deploy"]["output"]
     assert "which no-such-program-here" in output
+
+
+def test_the_publish_page_shows_progress_and_the_result(home, monkeypatch):
+    from healthdash import settings
+    from healthdash.web import app as web
+
+    client = TestClient(create_app(watch_inboxes=False))
+    db.add_person("Dad", publish_passphrase="correct horse battery staple")
+    slow = home / "slow-deploy"
+    slow.write_text("#!/bin/sh\nsleep 1.5\necho all good\n")
+    slow.chmod(0o755)
+    web.PUBLISH_LOG.clear()
+
+    def publish_and_watch():
+        assert client.post("/publish", data={"deploy": "1"}, follow_redirects=False).status_code == 303
+        stages = []
+        for _ in range(200):
+            stage = client.get("/api/publish").json()["stage"]
+            if stage not in stages:
+                stages.append(stage)
+                if stage == "deploying":
+                    page = client.get("/publish").text
+                    assert "Deploying to the internet" in page and "spinner" in page
+                    client.post("/publish", data={"deploy": "1"})   # a second click doesn't start another
+            if stage == "idle":
+                return stages
+            time.sleep(0.05)
+        raise AssertionError("never finished")
+
+    settings.save({"deploy_command": str(slow)})
+    assert publish_and_watch() == ["building", "deploying", "idle"]
+    assert len(web.PUBLISH_LOG) == 1 and "✓ Deployed" in client.get("/publish").text
+
+    settings.save({"deploy_command": "false"})
+    publish_and_watch()
+    assert "▲ Deploy failed" in client.get("/publish").text
+
+    def broken():
+        raise OSError("disk is full")
+    monkeypatch.setattr(web.publish, "build_site", broken)
+    publish_and_watch()
+    assert "disk is full" in client.get("/publish").text
+    web.PUBLISH_LOG.clear()
