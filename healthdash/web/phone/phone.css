@@ -15,19 +15,22 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--back); color: var(--text); }
 html { -webkit-text-size-adjust: 100%; }
+/* Up and down only: nothing may slide sideways. (Pinching to zoom still works.) */
+html, body { width: 100%; overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; touch-action: pan-y pinch-zoom; }
 body { font: 20px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", system-ui, sans-serif; }
 main {
-  max-width: 480px; min-height: 100vh; min-height: 100dvh; margin: 0 auto; display: flex; flex-direction: column; gap: 14px;
+  width: 100%; max-width: 480px; min-height: 100vh; min-height: 100dvh; margin: 0 auto; display: flex; flex-direction: column; gap: 14px;
   padding: calc(10px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
 }
 h1 { font-size: 28px; line-height: 1.25; margin: 0; }
 h2 { font-size: 20px; margin: 0; }
 p { margin: 0; }
 button, input { font: inherit; color: inherit; }
-button { cursor: pointer; touch-action: manipulation; }
+button { cursor: pointer; touch-action: pan-y pinch-zoom; }
+h1, p, li, label, button { overflow-wrap: anywhere; }
 :focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
 
-header { display: grid; grid-template-columns: 84px 1fr 84px; align-items: center; text-align: center; }
+header { display: grid; grid-template-columns: 84px minmax(0, 1fr) 84px; align-items: center; text-align: center; }
 header h1 { font-size: 24px; }
 .icon { width: 48px; height: 48px; padding: 0; border: 0; background: none; font-size: 30px; line-height: 48px; color: var(--soft); }
 
@@ -50,25 +53,38 @@ header h1 { font-size: 24px; }
 input[type=text], input[type=time], input[type=datetime-local] {
   min-height: 56px; padding: 8px 14px; border: 2px solid var(--line); border-radius: 14px; background: var(--card); font-size: 22px;
 }
+/* iPhones draw time pickers in their own style and add the padding on top of the width, which
+   pushes them off the screen. Turn that style off, and leave no side padding to add. */
+input[type=time], input[type=datetime-local] {
+  -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%;
+  margin: 0; padding-left: 0; padding-right: 0; text-align: center;
+}
+input::-webkit-date-and-time-value { text-align: center; margin: 0; }
 .setup input { width: 100%; }
-.languages { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.languages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .languages button { min-height: 56px; border: 2px solid var(--line); border-radius: 14px; background: var(--card); }
 .languages .on { border-color: var(--green); background: var(--tint); font-weight: 700; }
 
 /* recording */
 .record { gap: 10px; }
-.numbers { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .number { display: flex; flex-direction: column; align-items: center; padding: 10px 2px; border: 3px solid var(--line); border-radius: 18px; background: var(--card); }
 .number.now { border-color: var(--green); background: var(--tint); }
 .number .name { font-weight: 700; }
 .number .value { font-size: 44px; line-height: 1.15; font-weight: 700; font-variant-numeric: tabular-nums; }
 .number .hint { font-size: 15px; color: var(--soft); }
-.keys { flex: 1; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; max-height: 360px; }
+.keys { flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-height: 360px; }
 .key { min-height: 56px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); font-size: 32px; font-weight: 600; user-select: none; -webkit-user-select: none; }
 .key:active { background: var(--tint); }
 .when { display: flex; flex-direction: column; gap: 4px; }
 .when input { width: 100%; }
 
+@media (max-height: 700px) {
+  .record { gap: 6px; }
+  .record .number { padding: 6px 2px; }
+  .setup { gap: 12px; }
+  .setup ol { gap: 8px; }
+}
 @media (max-height: 640px) {   /* small phones: keep Save on the screen */
   .record { gap: 6px; }
   .record .number { padding: 4px 2px; }
@@ -89,7 +105,7 @@ input[type=text], input[type=time], input[type=datetime-local] {
 .badge.serious { background: var(--serious-b); }
 .badge.critical { background: var(--critical-b); color: #fff; }
 .cheer { text-align: center; font-weight: 700; }
-.week { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: 16px; color: var(--soft); }
+.week { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; font-size: 16px; color: var(--soft); }
 .week li { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .dot { width: 34px; height: 34px; line-height: 30px; border-radius: 50%; border: 2px solid var(--line); font-weight: 700; }
 .done .dot { background: var(--green); border-color: var(--green); color: var(--on-green); }
@@ -98,7 +114,7 @@ input[type=text], input[type=time], input[type=datetime-local] {
 .average { flex-direction: row; justify-content: space-between; align-items: center; }
 .average strong { font-size: 28px; }
 .list { list-style: none; margin: 0; padding: 0; }
-.list li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .list small { color: var(--soft); margin-left: 8px; font-size: 16px; }
 .list strong { font-size: 24px; text-align: right; font-variant-numeric: tabular-nums; }
 .list .badge { justify-self: start; }
@@ -106,4 +122,5 @@ input[type=text], input[type=time], input[type=datetime-local] {
 
 /* settings */
 .toggle { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 52px; }
+.toggle input[type=time] { flex: none; width: 140px; }
 .toggle input[type=checkbox] { flex: none; width: 34px; height: 34px; accent-color: var(--green); }
