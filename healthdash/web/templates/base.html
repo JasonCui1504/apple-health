@@ -33,7 +33,7 @@
           {% for p in people %}<option value="/p/{{ p.id }}" {{ 'selected' if person and person.id == p.id }}>{{ p.name }}</option>{% endfor %}
         </select>
         {% endif %}
-        <nav class="nav"><a href="/publish" class="{{ 'on' if active == 'publish' }}">Publish</a></nav>
+        <nav class="nav"><a href="/publish" class="{{ 'on' if active == 'publish' }}">Publish<span id="site-marker" class="site-marker" title="The website is out of date: {{ site_changes|join(', ') }}" {{ 'hidden' if not site_changes }}>● Update needed</span></a></nav>
       </div>
     </div>
   </header>

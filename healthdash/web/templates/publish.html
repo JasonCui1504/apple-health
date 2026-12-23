@@ -3,18 +3,23 @@
 {% block main %}
 <section class="page-head"><div><h1>Publish to the website</h1>
   <p class="meta">Builds a read-only, encrypted copy of each dashboard for {{ settings.site_url or 'health.jascui.com' }}. Raw data never leaves this Mac.</p></div></section>
-<div id="publish-status" data-stage="{{ progress.stage }}" data-finished="{{ progress.finished }}" role="status">
+<div id="publish-status" data-stage="{{ progress.stage }}" data-finished="{{ progress.finished }}" data-changes="{{ progress.changes }}" role="status">
 {% if progress.stage in ['building', 'deploying'] %}
 <div class="flash busy"><span class="spinner"></span><div><b>{{ 'Building the website…' if progress.stage == 'building' else 'Deploying to the internet…' }}</b> <span id="publish-seconds">{{ progress.seconds }}</span> s
   <div class="muted">{% if deploy_command %}Step {{ '1' if progress.stage == 'building' else '2' }} of 2. This usually takes a minute or so. {% endif %}You can leave this page; it keeps going.</div></div></div>
 {% elif progress.stage == 'waiting' %}
 <div class="flash busy"><span class="spinner"></span><div>New data arrived: the website will be rebuilt{{ ' and deployed' if deploy_command }} within a minute.</div></div>
-{% elif log %}
+{% else %}
+{% if progress.changes %}
+<div class="flash warn"><b>● Update needed.</b> Changed since the website was last {{ 'deployed' if deploy_command else 'built' }}: {{ progress.changes }}. Click <b>Build{{ ' and deploy' if deploy_command }}</b> below to bring it up to date.</div>
+{% endif %}
+{% if log %}
 <div class="flash {{ 'ok' if not log.deploy or log.deploy.ok else 'err' }}">
   <b>{% if not log.deploy %}● Built, but not deployed{% elif log.deploy.ok %}✓ Deployed{% else %}▲ Deploy failed{% endif %}</b> ·
   {{ 'Automatically built' if log.automatic else 'Built' }} at {{ log.at }}: {{ log.published|length }} dashboard{{ '' if log.published|length == 1 else 's' }} ({{ log.published|join(', ') or 'none' }}).
-  {% if not log.deploy %}No deploy command is set, so the website on the internet hasn't changed.{% elif log.deploy.ok %}The website is up to date.{% else %}The website on the internet hasn't changed. See the deploy output at the bottom of this page.{% endif %}
+  {% if not log.deploy %}No deploy command is set, so the website on the internet hasn't changed.{% elif log.deploy.ok %}{{ 'The website is up to date.' if not progress.changes }}{% else %}The website on the internet hasn't changed. See the deploy output at the bottom of this page.{% endif %}
 </div>
+{% endif %}
 {% endif %}
 </div>
 <div class="two-col">

@@ -143,7 +143,9 @@ yet, so new analyses work on old imports.
 4. Keep it up to date by itself: in *Publish → Settings*, tick *Rebuild and deploy automatically whenever data
    changes*. Once the folder is linked (step 3), the deploy command fills itself in. Any import (upload or inbox
    folder), new or deleted reading, goal or passphrase change then republishes the site within about a minute. A burst of changes
-   publishes once. The last result shows at the top of the Publish page and in `~/HealthDash/healthdash.log`.
+   publishes once. Whenever the website is behind (new readings, a changed
+   profile, a failed deploy, or a new version of HealthDash), every page on the Mac shows **● Update needed** next to
+   *Publish*. The last result shows at the top of the Publish page and in `~/HealthDash/healthdash.log`.
    HealthDash has to be running for this, so run `make launchagent` once to keep it running whenever you're logged in.
    After `git pull`, run `make restart` so the running copy picks up the new code.
 
