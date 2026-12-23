@@ -267,11 +267,12 @@
     const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "erase"].map((k) => (k === "" ? h("span")
       : h("button.key" + (k === "erase" ? ".erase" : ""), { type: "button", "aria-label": k === "erase" ? t("erase") : k, onclick: () => press(k) }, k === "erase" ? "⌫" : k)));
     const now = new Date();
+    const today = dayOf(now);
     const time = when
       ? h("div.when", null, h("label", { for: "when" }, t("when_label")),
         h("input", { id: "when", type: "datetime-local", value: when, onchange: (e) => { when = e.target.value; record(); } }))
-      : h("button.plain", { type: "button", onclick: () => { when = dayOf(now) + "T" + two(now.getHours()) + ":" + two(now.getMinutes()); record(); } },
-        t("when_now") + " · " + t("when_change"));
+      : h("button.date", { type: "button", onclick: () => { when = today + "T" + two(now.getHours()) + ":" + two(now.getMinutes()); record(); } },
+        h("strong", null, fullDate(today)), h("span", null, t("when_now")), h("span.link", null, t("when_change")));
     const ready = complete(typed.sys) && complete(typed.dia);
     const prompt = ready && complete(typed.pulse) ? "type_done" : "type_" + part;
     show("record", topBar(t("record_title"), state.readings.length ? () => home() : null),
@@ -305,11 +306,24 @@
   let settingsOpen = false;
   const screenIsSettings = () => settingsOpen;
 
-  function dayName(ts) {
-    const day = ts.slice(0, 10);
-    if (day === daysAgo(0)) return t("today");
-    if (day === daysAgo(1)) return t("yesterday");
-    return new Date(day + "T12:00").toLocaleDateString(state.lang === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric" });
+  // "2026-12-23" -> "Wednesday, Dec 23" or "12月23日星期三" (with the year if it isn't this year)
+  function fullDate(day) {
+    const year = day.slice(0, 4) === daysAgo(0).slice(0, 4) ? undefined : "numeric";
+    return new Date(day + "T12:00").toLocaleDateString(state.lang === "zh" ? "zh-CN" : "en-US",
+      { weekday: "long", month: "short", day: "numeric", year });
+  }
+  function dayTitle(day) {
+    const near = day === daysAgo(0) ? t("today") : day === daysAgo(1) ? t("yesterday") : "";
+    return (near ? near + " · " : "") + fullDate(day);
+  }
+
+  // The history: each day's date, with all of that day's readings under it (newest first).
+  function history(list) {
+    const days = [...new Set(list.map((r) => r.ts.slice(0, 10)))].sort().reverse().slice(0, 14);
+    return days.map((day) => h("section.day", null, h("h3", null, dayTitle(day)),
+      h("ul.list", null, list.filter((r) => r.ts.slice(0, 10) === day).reverse().map((r) => h("li", null,
+        h("span.time", null, r.ts.slice(11, 16)), h("strong", null, r.sys + "/" + r.dia), badge(level(r.sys, r.dia)),
+        r.id ? h("button.plain", { type: "button", onclick: () => remove(r) }, t("remove")) : h("span"))))));
   }
 
   async function remove(reading) {
@@ -327,7 +341,7 @@
     if (saved) justSaved = saved;
     if (justSaved && !state.readings.includes(justSaved)) justSaved = null;
     const list = state.readings, days = streak(list);
-    const doneToday = list.some((r) => r.ts.slice(0, 10) === daysAgo(0));
+    const count = list.filter((r) => r.ts.slice(0, 10) === daysAgo(0)).length, doneToday = count > 0;
     const cheer = !doneToday ? (days ? t("streak_wait", days) : t("streak_0"))
       : days >= 7 ? t("streak_week", days) : days >= 2 ? t("streak_n", days) : t("streak_1");
 
@@ -346,16 +360,14 @@
     const mean = (k) => Math.round(recentWeek.reduce((sum, r) => sum + r[k], 0) / recentWeek.length);
     const waiting = state.queue.length > 0;
     const button = h("button.big" + (doneToday ? ".second" : ""), { type: "button", onclick: startRecord }, t(doneToday ? "again" : "record"));
+    const counted = doneToday ? h("p.small.center", null, count === 1 ? t("count_1") : t("count_n", count)) : null;
 
-    show("home", topBar(t(doneToday ? "done_today" : "not_today")),
-      result, h("section.card", null, h("p.cheer", null, cheer), h("ul.week", { "aria-label": t("last_week") }, week)), button,
+    show("home", topBar(t(doneToday ? "done_today" : "not_today")), h("p.today-date", null, fullDate(daysAgo(0))),
+      result, h("section.card", null, h("p.cheer", null, cheer), h("ul.week", { "aria-label": t("last_week") }, week)), button, counted,
       justSaved || waiting ? h("p.sent", { role: "status" }, !waiting ? "✓ " + t("sent") : t(trouble ? "trouble" : "waiting")) : null,
       recentWeek.length > 1 ? h("section.card.average", null, h("span", null, t("average")), h("strong", null, mean("sys") + "/" + mean("dia"))) : null,
       list.length ? h("h2", null, t("recent")) : null,
-      h("ul.list", null, list.slice(-14).reverse().map((r) => h("li", null,
-        h("span.day", null, dayName(r.ts), h("small", null, r.ts.slice(11, 16))),
-        h("strong", null, r.sys + "/" + r.dia), badge(level(r.sys, r.dia)),
-        r.id ? h("button.plain", { type: "button", onclick: () => remove(r) }, t("remove")) : h("span")))),
+      history(list),
       h("p.small", null, t("medical")));
   }
 
@@ -423,6 +435,7 @@
     if (openedOn !== daysAgo(0)) {   // left open overnight
       openedOn = daysAgo(0); justSaved = null;
       if (screen === "home") route();
+      if (screen === "record") record();   // shows the new date
     }
     sendWaiting();
   }
