@@ -1,7 +1,7 @@
 """
 The doctor report.
 
-It always has the same eight sections, in the same order, with the same rows. A row
+It always has the same first eight sections, in the same order, with the same rows. A row
 with no data shows "–" instead of disappearing, so every report looks the same:
 
     Page 1   1. Home blood pressure          (fixed table: last 30 days vs last 90 days)
@@ -9,8 +9,9 @@ with no data shows "–" instead of disappearing, so every report looks the same
              3. Heart and fitness            4. Sleep and activity   (side by side)
     Page 2   5. Patterns to discuss          (at most 5, the clearest findings)
              6. Blood pressure month by month (the last 6 calendar months)
-             7. Everything checked           (every blood pressure and heart analysis, always all 14)
+             7. Everything checked           (every blood pressure and heart analysis, always all 15)
     Page 3+  8. Blood pressure log, last 30 days (every reading)
+    Last     9. Test results and medication changes (only if some have been typed in)
 
 build_report(data, insights) collects the numbers (a plain dictionary).
 make_pdf(report) draws the PDF. The on-screen preview draws the same dictionary.
@@ -32,7 +33,8 @@ from reportlab.lib.units import inch
 from reportlab.platypus import (KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table,
                                 TableStyle)
 
-from healthdash.analysis import bp_category, clock_time, hours_and_minutes, recent, sittings_in_last
+from healthdash import labs
+from healthdash.analysis import bp_category, clock_time, hours_and_minutes, recent, sittings_in_last, taking_on
 
 KG_TO_LB = 2.20462
 MISSING = "–"
@@ -57,9 +59,16 @@ def build_report(data, insights):
         details.append(person["sex"].capitalize())
     medications = []
     for medication in person.get("medications") or []:
+        if not taking_on(medication, today):
+            continue   # stopped ones are in section 9
         text = medication.get("name", "")
+        extra = []
         if medication.get("time"):
-            text = text + " (usually " + medication["time"] + ")"
+            extra.append("usually " + medication["time"])
+        if medication.get("start"):
+            extra.append("since " + short_date(pd.Timestamp(medication["start"])) + ", " + medication["start"][:4])
+        if extra:
+            text = text + " (" + ", ".join(extra) + ")"
         medications.append(text)
 
     start_30 = today - pd.Timedelta(days=29)
@@ -92,9 +101,48 @@ def build_report(data, insights):
             # The log gets its own page(s), so page 2 always holds the same three sections.
             {"title": "8. Blood pressure log, last 30 days", "kind": "table", "table": reading_log(data, start_30),
              "new_page": True, "is_log": True},
-        ],
+        ] + extra_sections(data, insights),
         "footer": "Summarized from an Apple Watch and a home blood pressure monitor. Shows patterns, not a diagnosis.",
     }
+
+
+def extra_sections(data, insights):
+    """Section 9: test results, medication changes and what they show. Empty if nothing was typed in."""
+    rows = []
+    for test, about in labs.LAB_TESTS.items():
+        results = labs.results_for(data, test)
+        if results:
+            last = results[-1]
+            before = MISSING
+            if len(results) > 1:
+                before = "{} ({})".format(results[-2]["text"], short_year_date(results[-2]["day"]))
+            converted = labs.standard_text(test, last["value"])
+            text = last["text"] if last["text"].endswith(labs.standard_unit(test)) else last["text"] + " = " + converted
+            rows.append([about["label"]["en"], text, short_year_date(last["day"]), before])
+    sections = []
+    if rows:
+        sections.append({"title": "9. Test results", "kind": "table", "new_page": True, "table": {
+            "columns": ["Test", "Latest", "Date", "Before that"], "rows": rows, "widths": [0.3, 0.3, 0.14, 0.26]},
+            "note": "Typed in by hand from the lab's reports."})
+    medications = []
+    for medication in data["person"].get("medications") or []:
+        if medication.get("start") or medication.get("end"):
+            dates = [short_year_date(pd.Timestamp(medication[field])) if medication.get(field) else MISSING
+                     for field in ["start", "end"]]
+            medications.append([medication["name"]] + dates)
+    if medications:
+        sections.append({"title": "{}. Medication dates".format(9 + len(sections)), "kind": "table",
+                         "new_page": not sections,
+                         "table": {"columns": ["Medication", "Started", "Stopped"], "rows": medications}})
+    findings = [insight["title"]["en"] + ": " + insight["headline"]["en"] for insight in insights
+                if insight["category"] == "records" and insight["status"] == "ready"]
+    if findings and sections:
+        sections.append({"title": "{}. What these show".format(9 + len(sections)), "kind": "list", "items": findings})
+    return sections
+
+
+def short_year_date(day):
+    return day.strftime("%b %-d, %Y")
 
 
 def blood_pressure_table(data):
@@ -268,7 +316,7 @@ def months_table(data):
 
 
 def findings_table(insights):
-    """One row for every blood pressure, lifestyle-link and heart analysis (the same 14 rows every time)."""
+    """One row for every blood pressure, lifestyle-link and heart analysis (the same 15 rows every time)."""
     rows = []
     for insight in insights:
         if insight["category"] not in PATTERN_CATEGORIES:
@@ -282,7 +330,8 @@ def what_it_shows(insight):
     if insight["status"] == "ready":
         return insight["headline"]["en"]
     if insight["status"] == "needs_setup":
-        # Only medication timing can need setting up: it needs the usual time of each dose.
+        if insight["id"] == "weather_vs_bp":
+            return "Not checked: no city set for the weather."
         return "Not checked: no medication times recorded."
     # Still collecting data.
     unit = insight["unit"]["en"]
@@ -544,7 +593,7 @@ def pdf_text(text, escape=True):
     The built-in PDF fonts can't show a few special characters, so swap them for
     plain ones, and escape the characters that have a special meaning in Paragraphs.
     """
-    swaps = {"−": "-", "₂": "2", "≥": ">=", "≤": "<=", "’": "'", "‘": "'", "“": '"', "”": '"', "…": "..."}
+    swaps = {"−": "-", "₂": "2", "²": "2", "µ": "u", "≥": ">=", "≤": "<=", "’": "'", "‘": "'", "“": '"', "”": '"', "…": "..."}
     for fancy, plain in swaps.items():
         text = text.replace(fancy, plain)
     if not escape:

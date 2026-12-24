@@ -1,11 +1,14 @@
 """
 Small helpers every insight uses to say what it found.
 
-An insight function always returns one of three things:
+An insight function returns one of these:
 
     not_enough_data(have=12, hint="...")      still collecting (shows a progress bar)
     needs_setup(hint="...")                   needs something filled in (e.g. medication time)
     finding(headline="...", detail="...", ...) a result to show
+
+An optional insight (see insights/records.py) can also return None: "there's nothing typed in
+for this, so don't show it at all".
 """
 
 import pandas as pd
@@ -30,10 +33,10 @@ def not_enough_data(have, hint=None):
             "confidence": None, "tone": "neutral", "chart": None, "hint": hint}
 
 
-def needs_setup(hint):
-    """Needs something filled in first. hint (in both languages) says what."""
+def needs_setup(hint, page="profile"):
+    """Needs something filled in first. hint (in both languages) says what; page is where ("profile" or "labs")."""
     return {"status": "needs_setup", "have": 0, "headline": "", "detail": "",
-            "confidence": None, "tone": "neutral", "chart": None, "hint": hint}
+            "confidence": None, "tone": "neutral", "chart": None, "hint": hint, "setup_page": page}
 
 
 def comparison_chart(groups, result, unit="mmHg"):

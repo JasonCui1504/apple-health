@@ -18,7 +18,7 @@ is the order on the dashboard. See docs/CODE_GUIDE.md for a worked example.
 
 import traceback
 
-from healthdash.insights import blood_pressure, heart, lifestyle, links
+from healthdash.insights import blood_pressure, heart, lifestyle, links, records
 from healthdash.language import both
 
 CATEGORIES = {
@@ -26,6 +26,7 @@ CATEGORIES = {
     "links": both("What moves your blood pressure", "什么会影响您的血压"),
     "heart": both("Heart & fitness", "心脏与体能"),
     "lifestyle": both("Sleep & activity", "睡眠与活动"),
+    "records": both("Test reports & medication changes", "化验结果与用药变化"),
 }
 
 # What "need" counts, in both languages.
@@ -34,6 +35,7 @@ OF_EACH = both("of each", "（每组）")
 DAYS = both("days", "天")
 NIGHTS = both("nights", "晚")
 WEEKS = both("weeks", "周")
+RESULTS = both("results", "次结果")
 
 INSIGHTS = [
     # ---- Blood pressure -----------------------------------------------------------
@@ -79,6 +81,10 @@ INSIGHTS = [
      "question": both("Do more active weeks show up as lower blood pressure a week later?",
                       "活动多的一周之后，下一周的血压会更低吗？"),
      "category": "links", "need": 12, "unit": WEEKS, "function": links.active_weeks_then_bp},
+    {"id": "weather_vs_bp",
+     "title": both("Weather and blood pressure", "天气与血压"),
+     "question": both("Is your blood pressure higher on colder days?", "天冷的日子血压会更高吗？"),
+     "category": "links", "need": 30, "unit": SITTINGS, "function": links.weather_vs_bp},
     {"id": "discovery",
      "title": both("Pattern scan", "规律扫描"),
      "question": both("Across everything the Watch records, what lines up most with your blood pressure?",
@@ -123,11 +129,48 @@ INSIGHTS = [
      "title": both("Weekdays vs weekends", "工作日和周末"),
      "question": both("Are weekends more or less active than weekdays?", "周末比工作日活动得多还是少？"),
      "category": "lifestyle", "need": 28, "unit": DAYS, "function": lifestyle.weekdays_vs_weekends},
+
+    # ---- Extras: only shown once something has been typed in for them (see records.py) --------
+    {"id": "med_change",
+     "title": both("Before and after a medication change", "改药前后的血压"),
+     "question": both("Did blood pressure change after the medication did?", "换药、加药或停药之后，血压变了吗？"),
+     "category": "records", "need": records.SITTINGS_EACH, "unit": OF_EACH,
+     "function": records.around_medication_change},
+    {"id": "heart_risk",
+     "title": both("10-year heart risk", "10年心脏风险"),
+     "question": both("Taking everything together, how likely is heart trouble?", "综合来看，发生心脏问题的可能性有多大？"),
+     "category": "records", "need": 3, "unit": SITTINGS, "function": records.ten_year_heart_risk},
+    {"id": "kidneys",
+     "title": both("Kidneys and blood pressure", "肾脏与血压"),
+     "question": both("Are the kidneys coping, and how does that line up with blood pressure?",
+                      "肾脏功能怎么样？和血压有什么关系？"),
+     "category": "records", "need": 1, "unit": RESULTS, "function": records.kidneys},
+    {"id": "blood_sugar",
+     "title": both("Blood sugar", "血糖"),
+     "question": both("Where does blood sugar stand, and what were the weeks before the test like?",
+                      "血糖处于什么水平？化验前几周的生活习惯如何？"),
+     "category": "records", "need": 1, "unit": RESULTS, "function": records.blood_sugar},
+    {"id": "cholesterol",
+     "title": both("LDL cholesterol", "低密度脂蛋白胆固醇（LDL）"),
+     "question": both("Where does LDL stand, and has it really changed?", "LDL处于什么水平？真的有变化吗？"),
+     "category": "records", "need": 1, "unit": RESULTS, "function": records.cholesterol},
+    {"id": "lpa",
+     "title": both("Lp(a), the inherited one", "脂蛋白(a)：遗传因素"),
+     "question": both("Is there an inherited extra risk?", "有没有遗传带来的额外风险？"),
+     "category": "records", "need": 1, "unit": RESULTS, "function": records.lipoprotein_a},
+    {"id": "hr_blood_tests",
+     "title": both("Resting heart rate and blood tests", "静息心率与血液检查"),
+     "question": both("Could something in the blood tests explain a change in heart rate?",
+                      "血液检查能解释心率的变化吗？"),
+     "category": "records", "need": 1, "unit": RESULTS, "function": records.heart_rate_and_blood_tests},
 ]
 
 
 def run_all_insights(data):
-    """Run every insight and return a list of results, in the order above."""
+    """
+    Run every insight and return a list of results, in the order above. The extras (category
+    "records") return None when nothing has been typed in for them; those are left out.
+    """
     results = []
     for insight in INSIGHTS:
         try:
@@ -139,6 +182,8 @@ def run_all_insights(data):
                       "tone": "neutral", "chart": None,
                       "hint": both("This analysis hit an error; it will try again after the next import.",
                                    "这项分析出了错误，下次导入数据后会再试一次。")}
+        if result is None:
+            continue
         result["id"] = insight["id"]
         result["title"] = insight["title"]
         result["question"] = insight["question"]

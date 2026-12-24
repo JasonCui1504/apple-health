@@ -4,6 +4,7 @@
 <section class="page-head"><div><h1>{{ person.name }}: profile</h1>
   <p class="meta">All optional. Each detail unlocks a little more analysis.</p></div></section>
 {% if saved %}<div class="flash ok" role="status"><span class="icon">●</span>Saved.{% if passphrase_changed %} The passphrase changed: {% if auto_publish %}the website will be rebuilt within a minute{% else %}<a href="/publish">Build and deploy</a> so the website uses it{% endif %}.{% endif %}</div>{% endif %}
+{% if problem %}<div class="flash err" role="alert"><span class="icon">▲</span>{{ problem }}</div>{% endif %}
 <form method="post" action="/p/{{ person.id }}/profile">
   <div class="two-col">
     <section class="panel">
@@ -17,15 +18,19 @@
           <option value="male" {{ 'selected' if person.sex == 'male' }}>Male</option>
           <option value="female" {{ 'selected' if person.sex == 'female' }}>Female</option></select></div>
       </div>
+      <div class="field"><label for="city">City</label><input type="text" id="city" name="city" value="{{ person.city or '' }}" placeholder="e.g. Portland, Maine" maxlength="120"></div>
+      <p class="hint">Shows whether blood pressure runs higher on cold days. Only the city and dates are sent to a free weather service (Open-Meteo), never names or readings.</p>
     </section>
     <section class="panel">
       <h2>Blood pressure medications</h2>
-      <p class="hint">Adding the usual time of day unlocks the "medication timing" analysis.</p>
+      <p class="hint">Adding the usual time of day unlocks the "medication timing" analysis. Dates are optional: they compare blood pressure before and after a change. For a new dose, fill in "Stopped" for the old one and add the new dose as another medication.</p>
       {% set meds = person.medications or [{'name': '', 'time': ''}] %}
       {% for m in meds %}
       <div class="row med-row">
         <div class="field"><label>Medication</label><input type="text" name="med_name" value="{{ m.name }}" placeholder="e.g. Lisinopril 10 mg" maxlength="80"></div>
         <div class="field"><label>Usual time</label><input type="time" name="med_time" value="{{ m.time }}"></div>
+        <div class="field"><label>Started</label><input type="date" name="med_start" value="{{ m.start or '' }}"></div>
+        <div class="field"><label>Stopped</label><input type="date" name="med_end" value="{{ m.end or '' }}"></div>
       </div>
       {% endfor %}
       <button class="btn small" type="button" id="add-med">+ Add another</button>

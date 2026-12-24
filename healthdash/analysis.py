@@ -10,6 +10,7 @@ load_person_data(person_id):
     data["sittings"]  readings taken within 10 minutes of each other, averaged
                       together, plus what was going on (last night's sleep, yesterday's
                       steps, ...). Most blood pressure analyses use these.
+    data["labs"]      numbers typed in from blood and urine tests (often empty; see labs.py)
     data["today"]     the most recent day with data (so "last 30 days" means the last
                       30 days of data, even if the latest export is a week old)
 """
@@ -22,7 +23,9 @@ from scipy import stats
 
 from healthdash import db
 from healthdash.language import CONFIDENCE_TEXT   # "Clear pattern" etc., in both languages
+from healthdash.labs import load_labs
 from healthdash.metrics import load_daily, load_readings
+from healthdash.weather import load_weather
 
 # Readings closer together than this are one sitting. (Doctors suggest taking two
 # readings a minute apart; counting them as two separate data points would make the
@@ -34,10 +37,10 @@ def load_person_data(person_id):
     person = db.get_person(person_id)
     daily = load_daily(person_id)
     readings = load_readings(person_id)
-    return make_data(person, daily, readings)
+    return make_data(person, daily, readings, load_labs(person_id), load_weather(person_id))
 
 
-def make_data(person, daily, readings):
+def make_data(person, daily, readings, labs=None, weather=None):
     """Build the `data` dictionary from already-loaded tables (tests use this directly)."""
     latest = []
     if len(daily):
@@ -52,7 +55,8 @@ def make_data(person, daily, readings):
         "person": person,
         "daily": daily,
         "readings": readings,
-        "sittings": group_into_sittings(readings, daily, person),
+        "sittings": group_into_sittings(readings, daily, person, weather),
+        "labs": labs,
         "today": today,
     }
 
@@ -86,7 +90,7 @@ def sittings_in_last(data, days, skip_days=0):
 # ---------------------------------------------------------------------------------
 # Sittings
 # ---------------------------------------------------------------------------------
-def group_into_sittings(readings, daily, person):
+def group_into_sittings(readings, daily, person, weather=None):
     empty_columns = ["ts", "systolic", "diastolic", "pulse", "readings", "tags", "day", "hour", "period"]
     if len(readings) == 0:
         return pd.DataFrame(columns=empty_columns)
@@ -132,6 +136,8 @@ def group_into_sittings(readings, daily, person):
     # Previous day: activity (today's isn't finished yet when you take a morning reading).
     for column in ["steps", "exercise_min", "active_kcal", "stand_hours", "workout_min"]:
         table[column + "_prev"] = value_on_day(daily, column, table["day"], days_before=1)
+    table["outdoor_temp"] = value_on_day(weather if weather is not None else [], "outdoor_temp", table["day"],
+                                         days_before=0)
     table["hours_since_dose"] = [hours_since_dose(ts, person.get("medications") or []) for ts in table["ts"]]
     return table
 
@@ -151,12 +157,22 @@ def value_on_day(daily, column, days, days_before):
     return shifted.map(daily[column])
 
 
+def taking_on(medication, day):
+    """Was this medication being taken on this day? (Without dates we assume it was.)"""
+    day = day.strftime("%Y-%m-%d")   # dates written like this can be compared as text
+    if medication.get("start") and day < medication["start"]:
+        return False
+    if medication.get("end") and day >= medication["end"]:   # the end date is the first day without it
+        return False
+    return True
+
+
 def hours_since_dose(timestamp, medications):
     """How many hours since the most recent usual dose time (None if no times are set)."""
     dose_hours = []
     for medication in medications:
         time_text = (medication or {}).get("time")
-        if not time_text:
+        if not time_text or not taking_on(medication, timestamp):
             continue
         try:
             hours, minutes = time_text.split(":")[:2]

@@ -533,7 +533,7 @@
         if (i.status === "needs_setup") {
           if (opts.mode === "local") {
             const a = el("a", "btn small", t("Set up", "去设置"), right);
-            a.href = `/p/${p.person.id}/profile`;
+            a.href = `/p/${p.person.id}/${i.setup_page || "profile"}`;
           } else el("span", "wait-count", t("Needs setup", "需要设置"), right);
         } else {
           const bar = el("div", "meter", null, right);
@@ -585,6 +585,9 @@
         tickFmt: (v) => (v < 0 ? t("below normal", "低于平时") : v > 0 ? t("above normal", "高于平时") : t("your normal", "平时水平")),
         highlightColor: varOf("--status-warning"), label: t("Last 3 days vs your normal range", "最近3天与平时范围相比"),
       });
+    } else if (ch.kind === "history") {   // dated test results, newest first
+      const list = el("dl", "history", null, host);
+      items.forEach((x) => { el("dt", null, x.label, list); el("dd", null, tr(x.value), list); });
     } else if (ch.kind === "segments") {
       C.segments(host, { items });
     }

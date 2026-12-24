@@ -9,6 +9,7 @@ Command line:  healthdash serve | import | publish | people | demo
 """
 
 import argparse
+import math
 import os
 import random
 import sys
@@ -116,7 +117,9 @@ def make_demo(days=180):
     db.open_database()
     end = date.today()
 
-    dad = db.add_person("Dad", medications=[{"name": "Amlodipine 5 mg", "time": "08:00"}],
+    dad = db.add_person("Dad", birth_year=end.year - 65, sex="male",
+                        medications=[{"name": "Amlodipine 5 mg", "time": "08:00",
+                                      "start": (end - timedelta(days=90)).isoformat()}],
                         publish_passphrase="demo-dad-passphrase-only")
     dad_file = home / "dad_export.zip"
     generate(dad_file, days=days, end=end, seed=11, bp_per_week=3.2, owner="Dad")
@@ -135,6 +138,7 @@ def make_demo(days=180):
         when = datetime.combine(day, datetime.min.time()) + timedelta(hours=13, minutes=rng.randint(0, 50))
         add_reading_by_hand(dad, when, systolic, 84 + rng.randint(-4, 4), 70 + rng.randint(-5, 5), tags)
     rebuild_daily(dad)
+    add_demo_records(dad, end, days)
 
     mom = db.add_person("Mom")
     mom_file = home / "mom_export.zip"
@@ -151,6 +155,29 @@ def make_demo(days=180):
     mom_file.unlink(missing_ok=True)
     db.close_database()
     return {"people": ["Dad", "Mom"], "home": str(home)}
+
+
+def add_demo_records(person_id, end, days):
+    """Two made-up blood tests, and made-up weather (so the demo never goes online)."""
+    import pandas as pd
+
+    from healthdash import labs
+
+    db.update_person(person_id, health_facts={"heart_disease": False, "diabetes": False, "smoker": False, "statin": False})
+    older = {"total_chol": "221", "ldl": "148", "hdl": "44", "triglycerides": "165", "creatinine": "1.02",
+             "uacr": "24", "hba1c": "6.1"}
+    newer = {"total_chol": "192", "ldl": "104", "hdl": "47", "triglycerides": "140", "creatinine": "1.05",
+             "uacr": "18", "hba1c": "5.6", "hemoglobin": "14.6", "tsh": "2.1", "crp": "1.4", "lpa_nmol": "38"}
+    for days_ago, numbers in [(max(days - 20, 30), older), (12, newer)]:
+        labs.save_report(person_id, end - timedelta(days=days_ago),
+                         {test: (text, labs.standard_unit(test)) for test, text in numbers.items()})
+    rng = random.Random(8)
+    rows = []
+    for number in range(days + 1):
+        day = end - timedelta(days=number)
+        season = math.cos((day.timetuple().tm_yday - 20) / 365 * 2 * math.pi)   # coldest around January 20
+        rows.append({"person_id": person_id, "day": pd.Timestamp(day), "temp_c": round(11 - 12 * season + rng.gauss(0, 3), 1)})
+    db.insert_new_rows("weather", pd.DataFrame(rows), ["person_id", "day", "temp_c"], ["person_id", "day"])
 
 
 if __name__ == "__main__":

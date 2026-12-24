@@ -18,7 +18,8 @@ import subprocess
 import tempfile
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime
+from itertools import zip_longest
 from pathlib import Path
 from urllib.parse import quote_plus
 
@@ -29,7 +30,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from healthdash import config, db, phone, publish, settings
+from healthdash import config, db, labs, phone, publish, settings, weather
 from healthdash.analysis import load_person_data
 from healthdash.goals import edit_page_rows, goals_from_form
 from healthdash.importer import FILE_TYPES, JOBS, start_import_in_background, start_inbox_watcher
@@ -379,6 +380,67 @@ def change_reading_tags(person_id: int, reading_id: int, note: str = Form(""),
 
 
 # ---------------------------------------------------------------------------------
+# Labs: numbers from blood and urine test reports
+# ---------------------------------------------------------------------------------
+def labs_page(request: Request, person_id: int, added: str = ""):
+    return draw_labs_page(request, person_id, added=added)
+
+
+def draw_labs_page(request, person_id, added="", error="", typed=None):
+    """`typed` is what was in the form when something was wrong with it, so nothing has to be typed again."""
+    person = person_or_404(person_id)
+    typed = typed or {}
+    results = labs.load_labs(person_id)
+    last_unit = dict(zip(results["test"], results["typed_unit"]))   # start with the unit used last time
+    groups = {group: [] for group in labs.GROUPS}
+    for test, about in labs.LAB_TESTS.items():
+        groups[about["where"]].append({
+            "id": test, "label": about["label"]["en"], "units": list(about["units"]),
+            "unit": typed.get("unit_" + test) or last_unit.get(test), "typed": typed.get("value_" + test, "")})
+    rows = []
+    for row in results.sort_values(["day", "id"], ascending=[False, True]).to_dict("records"):
+        if row["test"] in labs.LAB_TESTS:
+            rows.append({"id": int(row["id"]), "day": row["day"], "label": labs.LAB_TESTS[row["test"]]["label"]["en"],
+                         "text": labs.typed_text(row["typed_value"], row["typed_unit"])})
+    return show_page(request, "labs.html", person=person, groups=groups, results=rows, questions=labs.HEALTH_FACTS,
+                     added=added, error=error, day=typed.get("day", ""), today=date.today().isoformat(), active="labs")
+
+
+async def save_labs(request: Request, person_id: int):
+    person_or_404(person_id)
+    form = await request.form()   # every box on the form, by name
+    numbers = {}
+    for test in labs.LAB_TESTS:
+        numbers[test] = (str(form.get("value_" + test, "")), str(form.get("unit_" + test, "")))
+    try:
+        count = labs.save_report(person_id, form.get("day", ""), numbers)
+    except labs.LabProblem as problem:
+        return draw_labs_page(request, person_id, error=str(problem), typed=dict(form))
+    after_data_changes(person_id)
+    message = "1 number saved." if count == 1 else "{} numbers saved.".format(count)
+    return go_to("/p/" + str(person_id) + "/labs?added=" + for_address(message))
+
+
+def delete_lab_result(person_id: int, result_id: int):
+    person_or_404(person_id)
+    labs.delete_result(person_id, result_id)
+    after_data_changes(person_id)
+    return go_to("/p/" + str(person_id) + "/labs#results")
+
+
+async def save_health_facts(request: Request, person_id: int):
+    person_or_404(person_id)
+    form = await request.form()
+    facts = {}
+    for question in labs.HEALTH_FACTS:
+        if form.get(question) in ["yes", "no"]:
+            facts[question] = form.get(question) == "yes"
+    db.update_person(person_id, health_facts=facts)
+    after_data_changes(person_id)
+    return go_to("/p/" + str(person_id) + "/labs?added=" + for_address("Answers saved."))
+
+
+# ---------------------------------------------------------------------------------
 # Goals
 # ---------------------------------------------------------------------------------
 def goals_page(request: Request, person_id: int, saved: int = 0):
@@ -401,9 +463,11 @@ async def save_goals(request: Request, person_id: int):
 # ---------------------------------------------------------------------------------
 # Profile
 # ---------------------------------------------------------------------------------
-def profile_page(request: Request, person_id: int, saved: int = 0, passphrase_changed: int = 0):
+def profile_page(request: Request, person_id: int, saved: int = 0, passphrase_changed: int = 0,
+                 problem: str = ""):
     person = person_or_404(person_id)
     return show_page(request, "profile.html", person=person, saved=saved, passphrase_changed=passphrase_changed,
+                     problem=problem,
                      auto_publish=settings.load()["auto_publish"], active="profile",
                      suggestion=publish.suggest_passphrase(),
                      pass_problem=publish.passphrase_problem(person.get("publish_passphrase")))
@@ -411,12 +475,25 @@ def profile_page(request: Request, person_id: int, saved: int = 0, passphrase_ch
 
 def save_profile(person_id: int, name: str = Form(...), birth_year: str = Form(""), sex: str = Form(""),
                  inbox_dir: str = Form(""), publish_passphrase: str = Form(""),
-                 med_name: list[str] = Form(default=[]), med_time: list[str] = Form(default=[])):
-    person_or_404(person_id)
+                 med_name: list[str] = Form(default=[]), med_time: list[str] = Form(default=[]),
+                 med_start: list[str] = Form(default=[]), med_end: list[str] = Form(default=[]),
+                 city: str = Form("")):
+    before = person_or_404(person_id)
+    problems = []
     medications = []
-    for medication_name, dose_time in zip(med_name, med_time):
-        if medication_name.strip():
-            medications.append({"name": medication_name.strip()[:80], "time": dose_time.strip()[:5]})
+    for name_typed, dose_time, start, end in zip_longest(med_name, med_time, med_start, med_end, fillvalue=""):
+        if not name_typed.strip():
+            continue
+        medication = {"name": name_typed.strip()[:80], "time": dose_time.strip()[:5]}
+        start, end = valid_date(start), valid_date(end)
+        if start and end and end < start:
+            problems.append("{} can't stop before it starts, so its stop date wasn't saved.".format(medication["name"]))
+            end = None
+        if start:
+            medication["start"] = start
+        if end:
+            medication["end"] = end
+        medications.append(medication)
 
     year = None
     if birth_year.strip().isdigit() and 1900 < int(birth_year) <= datetime.now().year:
@@ -424,15 +501,35 @@ def save_profile(person_id: int, name: str = Form(...), birth_year: str = Form("
     if sex not in ["male", "female"]:
         sex = None
 
-    old_passphrase = person_or_404(person_id).get("publish_passphrase")
+    city = city.strip()[:120]
+    if city != (before.get("city") or ""):
+        try:
+            weather.set_city(person_id, weather.find_city(city) if city else None)
+        except weather.WeatherProblem as problem:
+            problems.append(str(problem))
+
+    old_passphrase = before.get("publish_passphrase")
     new_passphrase = publish_passphrase.strip() or None
     db.update_person(person_id, name=name.strip()[:60] or "Unnamed", birth_year=year, sex=sex,
                      inbox_dir=inbox_dir.strip() or None,
                      publish_passphrase=new_passphrase, medications=medications)
+    address = "/p/" + str(person_id) + "/profile?saved=1"
+    if problems:
+        address = address + "&problem=" + for_address(" ".join(problems))
     if new_passphrase != old_passphrase:
         after_data_changes(person_id)   # the website still has the old passphrase until it's rebuilt
-        return go_to("/p/" + str(person_id) + "/profile?saved=1&passphrase_changed=1")
-    return go_to("/p/" + str(person_id) + "/profile?saved=1")
+        return go_to(address + "&passphrase_changed=1")
+    if medications != before["medications"]:
+        after_data_changes(person_id)
+    return go_to(address)
+
+
+def valid_date(text):
+    """'2026-03-01' -> '2026-03-01'; anything that isn't a date -> None."""
+    try:
+        return date.fromisoformat(text.strip()).isoformat()
+    except ValueError:
+        return None
 
 
 def delete_person(person_id: int, confirm: str = Form("")):
@@ -537,6 +634,10 @@ ROUTES = [
     ("POST", "/p/{person_id}/bp", add_reading, None),
     ("POST", "/p/{person_id}/bp/{reading_id}/delete", delete_reading, None),
     ("POST", "/p/{person_id}/bp/{reading_id}/tags", change_reading_tags, None),
+    ("GET", "/p/{person_id}/labs", labs_page, PAGE),
+    ("POST", "/p/{person_id}/labs", save_labs, PAGE),
+    ("POST", "/p/{person_id}/labs/{result_id}/delete", delete_lab_result, None),
+    ("POST", "/p/{person_id}/health-facts", save_health_facts, None),
     ("GET", "/p/{person_id}/goals", goals_page, PAGE),
     ("POST", "/p/{person_id}/goals", save_goals, None),
     ("GET", "/p/{person_id}/profile", profile_page, PAGE),
@@ -562,5 +663,6 @@ def create_app(watch_inboxes=True):
     if watch_inboxes:
         start_inbox_watcher(when_imported=after_data_changes)
         phone.start_phone_helper(when_changed=after_data_changes)
+        weather.start_weather_helper(when_changed=after_data_changes)
     start_auto_publisher()
     return app

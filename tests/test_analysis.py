@@ -48,7 +48,7 @@ def test_every_insight_copes_with_no_data():
     no_readings = pd.DataFrame(columns=["ts", "systolic", "diastolic", "pulse", "tags"])
     data = make_data({"medications": []}, pd.DataFrame(), no_readings)
     results = run_all_insights(data)
-    assert len(results) == len(INSIGHTS)
+    assert len(results) == len([i for i in INSIGHTS if i["category"] != "records"])   # the extras are hidden
     for result in results:
         assert result["status"] in ["collecting", "needs_setup"]
     # The report still has every section, with dashes where data is missing.
@@ -79,7 +79,7 @@ def test_report_has_fixed_sections_and_identical_pdf(home, export_zip):
     assert titles[0] == "1. Home blood pressure" and len(titles) == 8
     assert len(report["sections"][0]["table"]["rows"]) == 8   # the same 8 rows every time
     assert len(report["sections"][5]["table"]["rows"]) == 6   # 6 months, every time
-    assert len(report["sections"][6]["table"]["rows"]) == 14  # every blood pressure and heart analysis
+    assert len(report["sections"][6]["table"]["rows"]) == 15  # every blood pressure and heart analysis
 
     # Same data -> byte-for-byte the same PDF, even when built again from scratch.
     first = make_pdf(report)

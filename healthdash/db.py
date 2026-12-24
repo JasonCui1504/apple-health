@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS people (
     birth_year INTEGER,
     sex VARCHAR,
     medications VARCHAR DEFAULT '[]',   -- a list like [{"name": "Amlodipine 5 mg", "time": "08:00"}]
+                                        -- (also "start" and "end" dates, if filled in)
     inbox_dir VARCHAR,                  -- folder to watch for new exports
     publish_passphrase VARCHAR,         -- the key for this person's page on the website
     created_at TIMESTAMP DEFAULT current_timestamp
@@ -51,6 +52,12 @@ CREATE TABLE IF NOT EXISTS people (
 ALTER TABLE people ADD COLUMN IF NOT EXISTS goals VARCHAR;
 -- Random secret behind this person's phone app (see phone.py).
 ALTER TABLE people ADD COLUMN IF NOT EXISTS phone_secret VARCHAR;
+-- Answers for the heart-risk estimate, like {"diabetes": false, "smoker": false} (see labs.py).
+ALTER TABLE people ADD COLUMN IF NOT EXISTS health_facts VARCHAR;
+-- Where the outdoor temperature is looked up (see weather.py). A city, never an address.
+ALTER TABLE people ADD COLUMN IF NOT EXISTS city VARCHAR;
+ALTER TABLE people ADD COLUMN IF NOT EXISTS latitude DOUBLE;
+ALTER TABLE people ADD COLUMN IF NOT EXISTS longitude DOUBLE;
 
 -- Every number Apple Health recorded: heart rate, steps, HRV, ...
 -- "type" is our short name (see ingest/apple_types.py). Types we don't use yet
@@ -92,6 +99,19 @@ CREATE TABLE IF NOT EXISTS bp_readings (
 -- The phone app's own id for a reading, so it can be deleted from the phone and never added twice.
 ALTER TABLE bp_readings ADD COLUMN IF NOT EXISTS phone_id VARCHAR;
 
+-- Numbers from blood and urine test reports, typed in on the Labs page (see labs.py).
+-- "value" is in our standard unit; typed_value and typed_unit are what's on the paper.
+CREATE SEQUENCE IF NOT EXISTS labs_seq START 1;
+CREATE TABLE IF NOT EXISTS lab_results (
+    id INTEGER PRIMARY KEY DEFAULT nextval('labs_seq'),
+    person_id INTEGER, day DATE, test VARCHAR, value DOUBLE,
+    typed_value DOUBLE, typed_unit VARCHAR,
+    created_at TIMESTAMP DEFAULT current_timestamp
+);
+
+-- The average outdoor temperature each day, in the person's city.
+CREATE TABLE IF NOT EXISTS weather (person_id INTEGER, day DATE, temp_c DOUBLE);
+
 -- A history of every file imported.
 CREATE SEQUENCE IF NOT EXISTS uploads_seq START 1;
 CREATE TABLE IF NOT EXISTS uploads (
@@ -119,7 +139,7 @@ CREATE TABLE IF NOT EXISTS daily (
 
 # Tables that hold a person's data (used when deleting a person).
 PERSON_TABLES = ["samples", "events", "sleep_segments", "workouts", "activity_summaries",
-                 "bp_readings", "uploads", "daily"]
+                 "bp_readings", "uploads", "daily", "lab_results", "weather"]
 
 
 # ---------------------------------------------------------------------------------
@@ -257,13 +277,13 @@ def update_person(person_id, **changes):
     Only the details you name are changed.
     """
     allowed = ["name", "birth_year", "sex", "medications", "inbox_dir", "publish_passphrase", "goals",
-               "phone_secret"]
+               "phone_secret", "health_facts", "city", "latitude", "longitude"]
     for field_name, value in changes.items():
         if field_name not in allowed:
             raise ValueError("Unknown person field: " + field_name)
         if field_name == "medications":
             value = json.dumps(value or [])
-        if field_name == "goals" and value is not None:
+        if field_name in ["goals", "health_facts"] and value is not None:
             value = json.dumps(value)
         # Safe to put field_name in the SQL: it was checked against the allowed list.
         execute("UPDATE people SET " + field_name + " = ? WHERE id = ?", [value, person_id])
@@ -292,6 +312,10 @@ def _clean_person(row):
             person["goals"] = json.loads(person["goals"])
         except json.JSONDecodeError:
             person["goals"] = None
+    try:
+        person["health_facts"] = json.loads(person.get("health_facts") or "{}")
+    except json.JSONDecodeError:
+        person["health_facts"] = {}
     if person.get("birth_year") is not None:
         person["birth_year"] = int(person["birth_year"])
     return person
