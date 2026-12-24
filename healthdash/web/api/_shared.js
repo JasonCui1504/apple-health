@@ -40,7 +40,10 @@ async function redis(...commands) {
   }); } catch (e) { console.error("Database:", e.message); throw new DatabaseProblem("database-unreachable"); }
   if (r.status === 401 || r.status === 403) throw new DatabaseProblem("database-token");
   if (!r.ok) { console.error("Database answered", r.status); throw new DatabaseProblem("database-" + r.status); }
-  return (await r.json()).map((x) => {
+  const answers = await r.json().catch(() => null);
+  // A web page instead of data: the address is some other website, such as Upstash's own.
+  if (!Array.isArray(answers)) throw new DatabaseProblem("database-not-upstash");
+  return answers.map((x) => {
     if (x.error) {   // a read-only token can read but gets NOPERM when saving
       console.error("Database:", x.error);
       throw new DatabaseProblem(/NOPERM/i.test(x.error) ? "database-read-only" : /limit/i.test(x.error) ? "database-limit" : "database-refused");
@@ -145,7 +148,7 @@ function answer(work) {
     } catch (e) {
       if (e instanceof NotSetUp) { status = 503; body = { error: "no-database" }; }
       else if (e instanceof DatabaseProblem) { status = 502; body = { error: e.message }; }
-      else { console.error(e); status = 500; body = { error: "server" }; }
+      else { console.error(e); status = 500; body = { error: "server-" + (e && e.name) }; }   // the details are in Vercel's Logs
     }
     res.statusCode = status;
     res.setHeader("Content-Type", "application/json");

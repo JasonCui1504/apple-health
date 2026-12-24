@@ -291,6 +291,7 @@ def test_phone_uses_the_same_blood_pressure_limits_as_the_dashboard():
     ("UPSTASH_REDIS_REST_URL=https://redis.test", "UPSTASH_REDIS_REST_TOKEN=t", None),
     ("rediss://default:t@redis.test:6379", "t", "starts with https://"),
     ("https://redis.test", "wrong", "didn't accept"),
+    ("https://console.upstash.com/redis/abc", "t", "leads to a web page"),
 ])
 def test_database_values_pasted_in_different_ways(website, url, token, problem):
     process, address = start_website(website["site"], UPSTASH_REDIS_REST_URL=url, UPSTASH_REDIS_REST_TOKEN=token)
