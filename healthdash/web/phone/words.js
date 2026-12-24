@@ -104,6 +104,9 @@ self.WORDS = {
   switch_ask: ["This removes the readings shown on this phone. The ones already sent are kept. Continue?", "这台手机上的记录会清除，已发送的不受影响。要继续吗？"],
   switch_wait: ["Some readings haven't been sent yet. Connect to the internet and try again.", "还有记录没发送，请连上网络后再试。"],
 
+  fail_website: ["Reminders aren't working on the website yet. Please send your family a picture of this screen.", "网站的提醒功能还没有准备好。请把这个画面拍给家人看。"],
+  fail_phone: ["This phone couldn't turn on notifications. Close the app, open it again from the Home Screen, and try once more.", "手机没能打开通知。请关掉 App，从主屏幕重新打开，再试一次。"],
+
   // notifications
   push_first: ["Time to measure your blood pressure", "该量血压啦"],
   push_again: ["Don't forget your blood pressure today", "今天还没量血压哦"],

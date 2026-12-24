@@ -17,18 +17,34 @@ const sha256 = (text) => crypto.createHash("sha256").update(text).digest("hex");
 // ---- database -----------------------------------------------------------------------
 const PREFIX = "healthdash:";
 class NotSetUp extends Error {}
+class DatabaseProblem extends Error {}
+
+// A setting from Vercel. Forgives what copying easily adds: spaces, quote marks, or "NAME=" in front.
+function setting(...names) {
+  for (const name of names) {
+    const value = (process.env[name] || "").trim().replace(/^[A-Z_]+=/, "").replace(/^["']|["']$/g, "").trim();
+    if (value) return value;
+  }
+  return "";
+}
 
 async function redis(...commands) {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+  const url = setting("KV_REST_API_URL", "UPSTASH_REDIS_REST_URL");
+  const token = setting("KV_REST_API_TOKEN", "UPSTASH_REDIS_REST_TOKEN");
   if (!url || !token) throw new NotSetUp("no database connected");
-  const r = await fetch(url.replace(/\/$/, "") + "/pipeline", {
+  if (!url.startsWith("https://")) throw new DatabaseProblem("database-address");   // e.g. the redis:// one
+  let r;
+  try { r = await fetch(url.replace(/\/$/, "") + "/pipeline", {
     method: "POST", headers: { Authorization: "Bearer " + token }, // In every command we use, the second word is the name of the thing.
     body: JSON.stringify(commands.map(([command, name, ...rest]) => [command, PREFIX + name, ...rest])),
-  });
-  if (!r.ok) throw new Error("database answered " + r.status);
+  }); } catch (e) { console.error("Database:", e.message); throw new DatabaseProblem("database-unreachable"); }
+  if (r.status === 401 || r.status === 403) throw new DatabaseProblem("database-token");
+  if (!r.ok) { console.error("Database answered", r.status); throw new DatabaseProblem("database-" + r.status); }
   return (await r.json()).map((x) => {
-    if (x.error) throw new Error("database: " + x.error);
+    if (x.error) {   // a read-only token can read but gets NOPERM when saving
+      console.error("Database:", x.error);
+      throw new DatabaseProblem(/NOPERM/i.test(x.error) ? "database-read-only" : /limit/i.test(x.error) ? "database-limit" : "database-refused");
+    }
     return x.result;
   });
 }
@@ -128,6 +144,7 @@ function answer(work) {
       if (body.status) { status = body.status; delete body.status; }
     } catch (e) {
       if (e instanceof NotSetUp) { status = 503; body = { error: "no-database" }; }
+      else if (e instanceof DatabaseProblem) { status = 502; body = { error: e.message }; }
       else { console.error(e); status = 500; body = { error: "server" }; }
     }
     res.statusCode = status;

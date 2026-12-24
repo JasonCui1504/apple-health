@@ -41,7 +41,12 @@
     const r = await fetch("/api/phone", {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + state.token }, body: JSON.stringify(body),
     });
-    if (!r.ok) { const e = new Error("answer " + r.status); e.answered = true; throw e; }
+    if (!r.ok) {
+      const e = new Error("answer " + r.status);
+      e.answered = true;
+      e.step = r.status + " " + ((await r.json().catch(() => ({}))).error || "");
+      throw e;
+    }
     return r.json();
   }
 
@@ -90,12 +95,18 @@
     return r;
   }
 
+  // What went wrong, in words, with a short code that says exactly which step failed.
+  const reason = (e) => (e.answered ? t("fail_website") : e.step ? t("fail_phone") : t("remind_failed")) + (e.step ? " (" + e.step.trim() + ")" : "");
+  const step = async (name, work) => {
+    try { return await work; } catch (e) { e.step = e.step || name + ": " + e.name; throw e; }
+  };
+
   async function subscription() {
-    const r = await helperReady();
+    const r = await step("helper", helperReady());
     vapidKey = vapidKey || (await ask({ do: "key" })).key;
-    let sub = await r.pushManager.getSubscription();
+    let sub = await step("subscription", r.pushManager.getSubscription());
     if (sub && state.vapid !== vapidKey) { await sub.unsubscribe(); sub = null; }   // the website's key changed
-    if (!sub) sub = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(vapidKey) });
+    if (!sub) sub = await step("subscribe", r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(vapidKey) }));
     state.vapid = vapidKey;
     return sub.toJSON();
   }
@@ -113,7 +124,7 @@
     if (!canNotify()) return t("unsupported");
     if ((await Notification.requestPermission()) !== "granted") return t("blocked");
     state.on = true;
-    try { await syncReminders(); return ""; } catch (e) { state.on = false; await save(); return t("remind_failed"); }
+    try { await syncReminders(); return ""; } catch (e) { state.on = false; await save(); return reason(e); }
   }
 
   // ---- setting up -------------------------------------------------------------------
@@ -378,7 +389,7 @@
     if (state.queue.length) return settings(t("switch_wait"), true);
     if (!confirm(t("switch_ask"))) return;
     state.on = false;
-    try { await syncReminders(); } catch (e) { return settings(t("remind_failed"), true); }   // or they'd keep coming
+    try { await syncReminders(); } catch (e) { return settings(reason(e), true); }   // or they'd keep coming
     state = Object.assign(fresh(), { lang: state.lang });
     await save();
     settingsOpen = false; skipInstall = true;
@@ -394,7 +405,7 @@
       Object.assign(state, fields);
       let problem = "";
       if (fields.on) problem = await turnOn();
-      else { try { await syncReminders(); } catch (e) { problem = t("remind_failed"); } }
+      else { try { await syncReminders(); } catch (e) { problem = reason(e); } }
       if (problem) { Object.assign(state, old); await save(); }
       if (settingsOpen) settings(problem || t("saved"), !!problem);
     };
@@ -413,7 +424,7 @@
           state.second ? time("t2", t("second_time"), 1) : null, h("p.small", null, t("punctual")),
           h("button.big.second", { type: "button", onclick: async (e) => {
             e.target.disabled = true;
-            try { await ask({ do: "test", device: state.device }); settings(t("test_sent")); } catch (x) { settings(t("remind_failed"), true); }
+            try { await ask({ do: "test", device: state.device }); settings(t("test_sent")); } catch (x) { settings(reason(x), true); }
           } }, t("test"))] : null,
         h("p" + (isError ? ".error" : ".sent"), { role: "status" }, note || "")),
       h("button.plain", { type: "button", onclick: switchPerson }, t("switch_person")));

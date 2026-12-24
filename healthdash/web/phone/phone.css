@@ -152,4 +152,13 @@ input::-webkit-date-and-time-value { text-align: center; margin: 0; }
 /* settings */
 .toggle { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 52px; }
 .toggle input[type=time] { flex: none; width: 140px; }
-.toggle input[type=checkbox] { flex: none; width: 34px; height: 34px; accent-color: var(--green); }
+.toggle input[type=checkbox] {   /* a switch, like in the iPhone's own Settings */
+  -webkit-appearance: none; appearance: none; flex: none; position: relative; width: 60px; height: 36px; margin: 0;
+  border-radius: 18px; background: var(--soft); transition: background .15s;
+}
+.toggle input[type=checkbox]::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 30px; height: 30px; border-radius: 50%; background: #fff; transition: transform .15s;
+}
+.toggle input[type=checkbox]:checked { background: #2f9e55; }
+.toggle input[type=checkbox]:checked::after { transform: translateX(24px); }
+.toggle input[type=checkbox]:disabled { opacity: .5; }

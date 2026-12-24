@@ -67,6 +67,15 @@ def unlock(box, message_id, key):
 # ---------------------------------------------------------------------------------
 # Collecting readings
 # ---------------------------------------------------------------------------------
+DATABASE_PROBLEMS = {
+    "database-address": "UPSTASH_REDIS_REST_URL has to be the address that starts with https:// (not redis://).",
+    "database-unreachable": "Nothing answers at UPSTASH_REDIS_REST_URL. Check it's complete, and that the database still exists.",
+    "database-token": "Upstash didn't accept UPSTASH_REDIS_REST_TOKEN. Copy it again.",
+    "database-read-only": "UPSTASH_REDIS_REST_TOKEN is the read-only one. Use the standard token.",
+    "database-limit": "The Upstash database has reached its limit.",
+}
+
+
 class PhoneProblem(Exception):
     """Something went wrong, with a message for the Publish page."""
 
@@ -90,8 +99,12 @@ def ask_website(client, address, token, **request):
     if response.status_code == 200:
         return response.json()
     if response.status_code == 503:
-        raise PhoneProblem("The website has no database yet. In Vercel, connect Upstash for Redis to the "
-                           "project (step 1), then Build and deploy again.")
+        raise PhoneProblem("The website has no database yet. Connect Upstash in Vercel (step 1), with "
+                           "Production ticked, then Build and deploy again.")
+    if response.status_code == 502:
+        code = response.json().get("error", "")
+        raise PhoneProblem("The website can't use its database. " + DATABASE_PROBLEMS.get(code, "(" + code + ")")
+                           + " After changing it in Vercel, Build and deploy again.")
     if response.status_code in [401, 404, 405]:
         raise PhoneProblem("The website doesn't have the phone app yet, or it's out of date: Build and deploy.")
     raise PhoneProblem("The website answered with error " + str(response.status_code) + ".")
