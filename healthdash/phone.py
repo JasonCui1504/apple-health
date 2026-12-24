@@ -69,6 +69,7 @@ def unlock(box, message_id, key):
 # ---------------------------------------------------------------------------------
 DATABASE_PROBLEMS = {
     "database-address": "UPSTASH_REDIS_REST_URL has to be the address that starts with https:// (not redis://).",
+    "database-not-upstash": "UPSTASH_REDIS_REST_URL leads to a web page, not to the database. It should end in .upstash.io.",
     "database-unreachable": "Nothing answers at UPSTASH_REDIS_REST_URL. Check it's complete, and that the database still exists.",
     "database-token": "Upstash didn't accept UPSTASH_REDIS_REST_TOKEN. Copy it again.",
     "database-read-only": "UPSTASH_REDIS_REST_TOKEN is the read-only one. Use the standard token.",
@@ -107,7 +108,12 @@ def ask_website(client, address, token, **request):
                            + " After changing it in Vercel, Build and deploy again.")
     if response.status_code in [401, 404, 405]:
         raise PhoneProblem("The website doesn't have the phone app yet, or it's out of date: Build and deploy.")
-    raise PhoneProblem("The website answered with error " + str(response.status_code) + ".")
+    try:
+        code = " (" + response.json()["error"] + ")"
+    except (ValueError, KeyError, TypeError):
+        code = ""
+    raise PhoneProblem("The website answered with error " + str(response.status_code) + code + ". "
+                       "If HealthDash was just updated, Build and deploy first.")
 
 
 def save_message(person_id, message):

@@ -25,6 +25,7 @@ globalThis.fetch = async (url, options) => {
     if (options.headers.Authorization !== "Bearer t") return new Response("{}", { status: 401 });
     return new Response(JSON.stringify(JSON.parse(options.body).map(([c, ...a]) => ({ result: redis[c](...a) }))));
   }
+  if (url.startsWith("https://console.upstash.com")) return new Response("<html>", { status: 200 });
   pushes.push({ url, headers: options.headers, body: Buffer.from(options.body).toString("base64url") });
   return new Response(pushStatus < 300 ? null : "refused", { status: pushStatus });
 };
