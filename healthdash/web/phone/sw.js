@@ -5,7 +5,9 @@ const FILES = ["/bp/", "/bp/phone.css", "/bp/words.js", "/bp/store.js", "/bp/pho
   "/static/favicon.svg", "/static/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" }))))
+    .catch((x) => console.warn("Not saved for offline use yet:", x))   // reminders have to work anyway
+    .then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 

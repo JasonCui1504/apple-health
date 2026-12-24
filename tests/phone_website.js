@@ -7,7 +7,7 @@ const crypto = require("crypto"), fs = require("fs"), http = require("http"), pa
 const [site, port] = [path.resolve(process.argv[2]), Number(process.argv[3])];
 const store = new Map(), pushes = [];
 let pushStatus = 201;
-if (!process.env.NO_DATABASE) { process.env.KV_REST_API_URL = "https://redis.test"; process.env.KV_REST_API_TOKEN = "t"; }
+if (!process.env.NO_DATABASE && !process.env.UPSTASH_REDIS_REST_URL) { process.env.KV_REST_API_URL = "https://redis.test"; process.env.KV_REST_API_TOKEN = "t"; }
 
 const hash = (k) => { if (!store.has(k)) store.set(k, new Map()); return store.get(k); };
 const redis = {
@@ -22,6 +22,7 @@ const redis = {
 };
 globalThis.fetch = async (url, options) => {
   if (url === "https://redis.test/pipeline") {
+    if (options.headers.Authorization !== "Bearer t") return new Response("{}", { status: 401 });
     return new Response(JSON.stringify(JSON.parse(options.body).map(([c, ...a]) => ({ result: redis[c](...a) }))));
   }
   pushes.push({ url, headers: options.headers, body: Buffer.from(options.body).toString("base64url") });
