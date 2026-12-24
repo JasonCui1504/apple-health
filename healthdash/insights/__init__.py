@@ -18,11 +18,12 @@ is the order on the dashboard. See docs/CODE_GUIDE.md for a worked example.
 
 import traceback
 
-from healthdash.insights import blood_pressure, heart, lifestyle, links, records
+from healthdash.insights import blood_pressure, checks, heart, lifestyle, links, records
 from healthdash.language import both
 
 CATEGORIES = {
     "bp": both("Blood pressure", "血压"),
+    "checks": both("Standing up & Watch alerts", "起身检查与手表提醒"),
     "links": both("What moves your blood pressure", "什么会影响您的血压"),
     "heart": both("Heart & fitness", "心脏与体能"),
     "lifestyle": both("Sleep & activity", "睡眠与活动"),
@@ -61,6 +62,16 @@ INSIGHTS = [
      "question": both("Do the things you tag (coffee, stress, alcohol...) go with higher readings?",
                       "您标记的情况（咖啡、压力、喝酒等）会让读数偏高吗？"),
      "category": "bp", "need": 5, "unit": both("tagged", "次带标签"), "function": blood_pressure.your_tags},
+
+    # ---- Extras: only shown once there is something to show (see checks.py) -------------------
+    {"id": "standing_check",
+     "title": both("Standing up", "站起来时的血压"),
+     "question": both("Does blood pressure drop too much on standing up?", "站起来时血压会下降太多吗？"),
+     "category": "checks", "need": 1, "unit": both("checks", "次检查"), "function": checks.standing_up},
+    {"id": "watch_alerts",
+     "title": both("Alerts from the Watch", "手表发出的提醒"),
+     "question": both("Has the Watch noticed anything a doctor should know about?", "手表有没有发现医生应该知道的情况？"),
+     "category": "checks", "need": 1, "unit": both("alerts", "次提醒"), "function": checks.alerts_from_the_watch},
 
     # ---- What moves your blood pressure -----------------------------------------------
     {"id": "sleep_vs_bp",
@@ -168,8 +179,8 @@ INSIGHTS = [
 
 def run_all_insights(data):
     """
-    Run every insight and return a list of results, in the order above. The extras (category
-    "records") return None when nothing has been typed in for them; those are left out.
+    Run every insight and return a list of results, in the order above. The extras (categories
+    "checks" and "records") return None when there's nothing to show for them; those are left out.
     """
     results = []
     for insight in INSIGHTS:

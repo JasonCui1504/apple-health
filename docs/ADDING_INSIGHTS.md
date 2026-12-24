@@ -74,6 +74,8 @@ straight away) and `make demo-run` to see it.
 | `data["readings"]` | Every individual reading. |
 | `data["person"]` | `name`, `birth_year`, `sex`, `medications`. |
 | `data["labs"]` | Numbers typed in from test reports. Use `labs.results_for(data, "ldl")` or `labs.latest(data, "ldl")`. |
+| `data["checks"]` | Standing-up checks, oldest first (see `load_checks` in `standing.py`). |
+| `data["alerts"]` | The Watch's health alerts, oldest first: `{"type", "ts"}`. |
 | `data["today"]` | The most recent day with data. |
 
 Helpers in `analysis.py`:

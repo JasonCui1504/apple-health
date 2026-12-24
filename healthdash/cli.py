@@ -158,10 +158,10 @@ def make_demo(days=180):
 
 
 def add_demo_records(person_id, end, days):
-    """Two made-up blood tests, and made-up weather (so the demo never goes online)."""
+    """Made-up blood tests, standing-up checks, Watch alerts, visit and weather (so the demo never goes online)."""
     import pandas as pd
 
-    from healthdash import labs
+    from healthdash import labs, standing
 
     db.update_person(person_id, health_facts={"heart_disease": False, "diabetes": False, "smoker": False, "statin": False})
     older = {"total_chol": "221", "ldl": "148", "hdl": "44", "triglycerides": "165", "creatinine": "1.02",
@@ -171,6 +171,18 @@ def add_demo_records(person_id, end, days):
     for days_ago, numbers in [(max(days - 20, 30), older), (12, newer)]:
         labs.save_report(person_id, end - timedelta(days=days_ago),
                          {test: (text, labs.standard_unit(test)) for test, text in numbers.items()})
+    for days_ago, sitting, one, three, dizzy in [(75, [136, 84, 66], [130, 82, 72], [131, 83, 71], False),
+                                                 (6, [134, 82, 65], [112, 74, 78], [121, 78, 74], True)]:
+        when = datetime.combine(end - timedelta(days=days_ago), datetime.min.time()) + timedelta(hours=9)
+        standing.save_check(person_id, when, sitting, one, three, dizzy)
+    for name, days_ago in [("IrregularHeartRhythmEvent", 40), ("IrregularHeartRhythmEvent", 9), ("HighHeartRateEvent", 70)]:
+        when = datetime.combine(end - timedelta(days=days_ago), datetime.min.time()) + timedelta(hours=14)
+        db.execute("INSERT INTO events (person_id, type, start_ts, end_ts, source) VALUES (?, ?, ?, ?, ?)",
+                   [person_id, name, when, when, "Dad's Apple Watch"])
+    db.update_person(person_id, visit={
+        "last": (end - timedelta(days=95)).isoformat(), "next": (end + timedelta(days=7)).isoformat(),
+        "missed": {"Amlodipine 5 mg": 1}, "missed_on": end.isoformat(),
+        "questions": ["Should I worry about feeling dizzy when I stand up?", "Do I need a heart monitor for the Watch alerts?"]})
     rng = random.Random(8)
     rows = []
     for number in range(days + 1):

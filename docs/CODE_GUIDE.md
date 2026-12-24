@@ -44,6 +44,10 @@ code is written to match: no classes, no clever tricks. It's just **functions**
 | `analysis.py` | `load_person_data(person_id)` gives the `data` dictionary every analysis uses. It also holds the statistics helpers (`compare_groups`, `trend_per_month`, `rank_correlation`) and the formatting helpers. | Rarely; reading it helps when you write an insight. |
 | `insights/*.py` | The analyses. Each one is a single function. The list in `insights/__init__.py` decides which ones run and in what order. | **Most often.** See [ADDING_INSIGHTS.md](ADDING_INSIGHTS.md). |
 | `insights/records.py` | The extras about test results and medication dates. They return `None`, and stay hidden, until something is typed in. | Changing a cut-off or wording. |
+| `insights/checks.py` | The standing-up check and the Watch's alerts. Hidden until there are some. | Changing the wording. |
+| `standing.py` | Saves standing-up checks and decides what a big drop is. `NOT_STANDING` keeps standing readings out of the averages. The phone app has the same limits in `bigDrop` (a test compares them). | Rarely. |
+| `watch_alerts.py` | `ALERTS` lists the Watch alerts we show, most important first. | Apple adds a new kind of alert. |
+| `visit.py` | The Visit page's answers, and the one-page summary for the doctor. | Changing what's on the summary. |
 | `labs.py` | The numbers on the Labs page. `LAB_TESTS` lists each test with its units and what counts as a typing mistake. | Offering another test. |
 | `heart_risk.py` | The published PREVENT formula for 10-year heart risk. | Never, unless a new version is published. |
 | `weather.py` | Looks up the outdoor temperature for the person's city, every 6 hours. | Rarely. |

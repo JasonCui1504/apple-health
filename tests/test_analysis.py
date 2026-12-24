@@ -48,7 +48,7 @@ def test_every_insight_copes_with_no_data():
     no_readings = pd.DataFrame(columns=["ts", "systolic", "diastolic", "pulse", "tags"])
     data = make_data({"medications": []}, pd.DataFrame(), no_readings)
     results = run_all_insights(data)
-    assert len(results) == len([i for i in INSIGHTS if i["category"] != "records"])   # the extras are hidden
+    assert len(results) == len([i for i in INSIGHTS if i["category"] not in ["checks", "records"]])   # the extras are hidden
     for result in results:
         assert result["status"] in ["collecting", "needs_setup"]
     # The report still has every section, with dashes where data is missing.

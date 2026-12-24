@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from itertools import zip_longest
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -30,7 +30,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from healthdash import config, db, labs, phone, publish, settings, weather
+from healthdash import config, db, labs, phone, publish, settings, standing, visit, weather
 from healthdash.analysis import load_person_data
 from healthdash.goals import edit_page_rows, goals_from_form
 from healthdash.importer import FILE_TYPES, JOBS, start_import_in_background, start_inbox_watcher
@@ -39,7 +39,7 @@ from healthdash.ingest.apple_export import ImportProblem
 from healthdash.insights import run_all_insights
 from healthdash.metrics import load_readings, rebuild_daily
 from healthdash.payload import build_payload
-from healthdash.report import build_report, make_pdf
+from healthdash.report import make_pdf
 
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=HERE / "templates")
@@ -276,12 +276,20 @@ def payload_json(person_id: int):
 
 
 def report_pdf(person_id: int):
+    return send_pdf(person_id, "health-report-", only_summary=False)
+
+
+def summary_pdf(person_id: int):
+    return send_pdf(person_id, "visit-summary-", only_summary=True)
+
+
+def send_pdf(person_id, name, only_summary):
     person = person_or_404(person_id)
     data = load_person_data(person_id)
-    report = build_report(data, run_all_insights(data))
-    filename = "health-report-" + person["name"].lower().replace(" ", "-") + ".pdf"
+    report = visit.full_report(data, run_all_insights(data))
+    filename = name + person["name"].lower().replace(" ", "-") + ".pdf"
     safe_filename = "".join(c for c in filename if c.isalnum() or c in "-.") or "health-report.pdf"
-    return Response(make_pdf(report), media_type="application/pdf",
+    return Response(make_pdf(report, only_summary), media_type="application/pdf",
                     headers={"Content-Disposition": 'inline; filename="' + safe_filename + '"'})
 
 
@@ -290,6 +298,11 @@ def report_pdf(person_id: int):
 # ---------------------------------------------------------------------------------
 def data_page(request: Request, person_id: int, job: str = "", error: str = "", added: str = "",
               welcome: int = 0):
+    return draw_data_page(request, person_id, job, error, added, welcome)
+
+
+def draw_data_page(request, person_id, job="", error="", added="", welcome=0, typed=None):
+    """`typed` is what was in the standing-up form when something was wrong with it."""
     person = person_or_404(person_id)
     readings = load_readings(person_id).sort_values("ts", ascending=False)
     rows = []
@@ -314,7 +327,8 @@ def data_page(request: Request, person_id: int, job: str = "", error: str = "", 
         upload_row["summary"] = json.loads(upload_row["summary"] or "{}")
     return show_page(request, "data.html", person=person, readings=rows, total=len(readings),
                      uploads=uploads, tags=blood_pressure.TAGS, job=JOBS.get(job), error=error,
-                     added=added, welcome=welcome, now=datetime.now().strftime("%Y-%m-%dT%H:%M"),
+                     added=added, welcome=welcome, checks=standing.load_checks(person_id)[::-1], typed=typed or {},
+                     now=datetime.now().strftime("%Y-%m-%dT%H:%M"),
                      active="data")
 
 
@@ -377,6 +391,84 @@ def change_reading_tags(person_id: int, reading_id: int, note: str = Form(""),
     blood_pressure.change_tags(person_id, reading_id, tags, note)
     after_data_changes(person_id)
     return go_to("/p/" + str(person_id) + "/data#log")
+
+
+async def add_standing_check(request: Request, person_id: int):
+    person_or_404(person_id)
+    form = await request.form()
+    readings = {}
+    for name in ["sit", "one", "three"]:
+        readings[name] = [str(form.get(name + "_" + part, "")).strip() for part in ["sys", "dia", "pulse"]]
+    try:
+        when = datetime.fromisoformat(str(form.get("when", "")))
+        if when > datetime.now() + timedelta(minutes=5):
+            raise ValueError("That time hasn't happened yet.")
+        added = standing.save_check(person_id, when, readings["sit"], readings["one"], readings["three"],
+                                    bool(form.get("dizzy")))
+    except ValueError as problem:   # includes standing.CheckProblem
+        message = str(problem)
+        if "isoformat" in message or "could not convert" in message:
+            message = "Please check the time and the numbers."
+        return draw_data_page(request, person_id, error=message + " Nothing was saved yet.", typed=dict(form))
+    if added:   # the sitting reading is an ordinary reading too
+        top, bottom, pulse = readings["sit"]
+        blood_pressure.add_reading_by_hand(person_id, when, float(top), float(bottom), float(pulse) if pulse else None)
+    rebuild_daily(person_id)
+    after_data_changes(person_id)
+    message = "Standing-up check saved." if added else "That check was already saved."
+    return go_to("/p/" + str(person_id) + "/data?added=" + for_address(message))
+
+
+def delete_standing_check(person_id: int, check_id: int):
+    person_or_404(person_id)
+    standing.delete_check(person_id, check_id)
+    rebuild_daily(person_id)
+    after_data_changes(person_id)
+    return go_to("/p/" + str(person_id) + "/data#standing")
+
+
+# ---------------------------------------------------------------------------------
+# Visit: what to bring to the doctor
+# ---------------------------------------------------------------------------------
+def visit_page(request: Request, person_id: int, saved: int = 0):
+    return draw_visit_page(request, person_id, saved=saved)
+
+
+def draw_visit_page(request, person_id, saved=0, error="", typed=None):
+    person = person_or_404(person_id)
+    details = person["visit"]
+    medications = []
+    for medication in visit.current_medications(person, pd.Timestamp.today()):
+        medications.append({"name": medication["name"], "missed": (details.get("missed") or {}).get(medication["name"], "")})
+    values = {"last": details.get("last", ""), "next": details.get("next", "")}
+    for number, question in enumerate(details.get("questions") or []):
+        values["question_" + str(number)] = question
+    for number, medication in enumerate(medications):
+        values["missed_" + str(number)] = medication["missed"]
+    top, bottom = visit.target_for(person)
+    return show_page(request, "visit.html", person=person, values=typed or values, medications=medications,
+                     missed_on=details.get("missed_on") and date.fromisoformat(details["missed_on"]),
+                     questions=range(visit.QUESTIONS), target="{}/{}".format(top, bottom),
+                     today=date.today().isoformat(), saved=saved, error=error, active="visit")
+
+
+async def save_visit(request: Request, person_id: int):
+    person = person_or_404(person_id)
+    form = await request.form()
+    try:
+        details = visit.visit_from_form(person, form)
+    except visit.VisitProblem as problem:
+        return draw_visit_page(request, person_id, error=str(problem), typed=dict(form))
+    db.update_person(person_id, visit=details)
+    after_data_changes(person_id)
+    return go_to("/p/" + str(person_id) + "/visit?saved=1")
+
+
+def finish_visit(person_id: int):
+    person = person_or_404(person_id)
+    db.update_person(person_id, visit=visit.after_the_visit(person))
+    after_data_changes(person_id)
+    return go_to("/p/" + str(person_id) + "/visit?saved=2")
 
 
 # ---------------------------------------------------------------------------------
@@ -628,12 +720,18 @@ ROUTES = [
     ("GET", "/p/{person_id}", dashboard_page, PAGE),
     ("GET", "/p/{person_id}/payload.json", payload_json, None),
     ("GET", "/p/{person_id}/report.pdf", report_pdf, None),
+    ("GET", "/p/{person_id}/summary.pdf", summary_pdf, None),
+    ("GET", "/p/{person_id}/visit", visit_page, PAGE),
+    ("POST", "/p/{person_id}/visit", save_visit, PAGE),
+    ("POST", "/p/{person_id}/visit/done", finish_visit, None),
     ("GET", "/p/{person_id}/data", data_page, PAGE),
     ("POST", "/p/{person_id}/upload", upload, None),
     ("GET", "/api/jobs/{job_id}", job_status, None),
     ("POST", "/p/{person_id}/bp", add_reading, None),
     ("POST", "/p/{person_id}/bp/{reading_id}/delete", delete_reading, None),
     ("POST", "/p/{person_id}/bp/{reading_id}/tags", change_reading_tags, None),
+    ("POST", "/p/{person_id}/standing", add_standing_check, PAGE),
+    ("POST", "/p/{person_id}/standing/{check_id}/delete", delete_standing_check, None),
     ("GET", "/p/{person_id}/labs", labs_page, PAGE),
     ("POST", "/p/{person_id}/labs", save_labs, PAGE),
     ("POST", "/p/{person_id}/labs/{result_id}/delete", delete_lab_result, None),

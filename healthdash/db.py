@@ -58,6 +58,8 @@ ALTER TABLE people ADD COLUMN IF NOT EXISTS health_facts VARCHAR;
 ALTER TABLE people ADD COLUMN IF NOT EXISTS city VARCHAR;
 ALTER TABLE people ADD COLUMN IF NOT EXISTS latitude DOUBLE;
 ALTER TABLE people ADD COLUMN IF NOT EXISTS longitude DOUBLE;
+-- For the doctor's visit: dates, questions, missed doses (see visit.py).
+ALTER TABLE people ADD COLUMN IF NOT EXISTS visit VARCHAR;
 
 -- Every number Apple Health recorded: heart rate, steps, HRV, ...
 -- "type" is our short name (see ingest/apple_types.py). Types we don't use yet
@@ -99,6 +101,17 @@ CREATE TABLE IF NOT EXISTS bp_readings (
 -- The phone app's own id for a reading, so it can be deleted from the phone and never added twice.
 ALTER TABLE bp_readings ADD COLUMN IF NOT EXISTS phone_id VARCHAR;
 
+-- Standing-up checks: sitting, then 1 and 3 minutes after standing (see standing.py).
+CREATE SEQUENCE IF NOT EXISTS standing_seq START 1;
+CREATE TABLE IF NOT EXISTS standing_checks (
+    id INTEGER PRIMARY KEY DEFAULT nextval('standing_seq'),
+    person_id INTEGER, ts TIMESTAMP,
+    sit_sys DOUBLE, sit_dia DOUBLE, sit_pulse DOUBLE,
+    one_sys DOUBLE, one_dia DOUBLE, one_pulse DOUBLE,
+    three_sys DOUBLE, three_dia DOUBLE, three_pulse DOUBLE,
+    dizzy BOOLEAN, phone_id VARCHAR
+);
+
 -- Numbers from blood and urine test reports, typed in on the Labs page (see labs.py).
 -- "value" is in our standard unit; typed_value and typed_unit are what's on the paper.
 CREATE SEQUENCE IF NOT EXISTS labs_seq START 1;
@@ -139,7 +152,7 @@ CREATE TABLE IF NOT EXISTS daily (
 
 # Tables that hold a person's data (used when deleting a person).
 PERSON_TABLES = ["samples", "events", "sleep_segments", "workouts", "activity_summaries",
-                 "bp_readings", "uploads", "daily", "lab_results", "weather"]
+                 "bp_readings", "uploads", "daily", "lab_results", "weather", "standing_checks"]
 
 
 # ---------------------------------------------------------------------------------
@@ -277,13 +290,13 @@ def update_person(person_id, **changes):
     Only the details you name are changed.
     """
     allowed = ["name", "birth_year", "sex", "medications", "inbox_dir", "publish_passphrase", "goals",
-               "phone_secret", "health_facts", "city", "latitude", "longitude"]
+               "phone_secret", "health_facts", "city", "latitude", "longitude", "visit"]
     for field_name, value in changes.items():
         if field_name not in allowed:
             raise ValueError("Unknown person field: " + field_name)
         if field_name == "medications":
             value = json.dumps(value or [])
-        if field_name in ["goals", "health_facts"] and value is not None:
+        if field_name in ["goals", "health_facts", "visit"] and value is not None:
             value = json.dumps(value)
         # Safe to put field_name in the SQL: it was checked against the allowed list.
         execute("UPDATE people SET " + field_name + " = ? WHERE id = ?", [value, person_id])
@@ -312,10 +325,11 @@ def _clean_person(row):
             person["goals"] = json.loads(person["goals"])
         except json.JSONDecodeError:
             person["goals"] = None
-    try:
-        person["health_facts"] = json.loads(person.get("health_facts") or "{}")
-    except json.JSONDecodeError:
-        person["health_facts"] = {}
+    for field_name in ["health_facts", "visit"]:
+        try:
+            person[field_name] = json.loads(person.get(field_name) or "{}")
+        except json.JSONDecodeError:
+            person[field_name] = {}
     if person.get("birth_year") is not None:
         person["birth_year"] = int(person["birth_year"])
     return person

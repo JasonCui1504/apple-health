@@ -11,6 +11,8 @@ load_person_data(person_id):
                       together, plus what was going on (last night's sleep, yesterday's
                       steps, ...). Most blood pressure analyses use these.
     data["labs"]      numbers typed in from blood and urine tests (often empty; see labs.py)
+    data["checks"]    standing-up checks (often empty; see standing.py)
+    data["alerts"]    health alerts from the Watch (often empty; see watch_alerts.py)
     data["today"]     the most recent day with data (so "last 30 days" means the last
                       30 days of data, even if the latest export is a week old)
 """
@@ -25,6 +27,8 @@ from healthdash import db
 from healthdash.language import CONFIDENCE_TEXT   # "Clear pattern" etc., in both languages
 from healthdash.labs import load_labs
 from healthdash.metrics import load_daily, load_readings
+from healthdash.standing import load_checks
+from healthdash.watch_alerts import load_alerts
 from healthdash.weather import load_weather
 
 # Readings closer together than this are one sitting. (Doctors suggest taking two
@@ -37,10 +41,11 @@ def load_person_data(person_id):
     person = db.get_person(person_id)
     daily = load_daily(person_id)
     readings = load_readings(person_id)
-    return make_data(person, daily, readings, load_labs(person_id), load_weather(person_id))
+    return make_data(person, daily, readings, load_labs(person_id), load_weather(person_id),
+                     load_checks(person_id), load_alerts(person_id))
 
 
-def make_data(person, daily, readings, labs=None, weather=None):
+def make_data(person, daily, readings, labs=None, weather=None, checks=None, alerts=None):
     """Build the `data` dictionary from already-loaded tables (tests use this directly)."""
     latest = []
     if len(daily):
@@ -57,6 +62,8 @@ def make_data(person, daily, readings, labs=None, weather=None):
         "readings": readings,
         "sittings": group_into_sittings(readings, daily, person, weather),
         "labs": labs,
+        "checks": checks or [],
+        "alerts": alerts or [],
         "today": today,
     }
 

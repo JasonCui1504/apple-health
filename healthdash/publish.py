@@ -201,7 +201,7 @@ def website_fingerprint():
         if passphrase_problem(person.get("publish_passphrase")):
             continue
         people.append([person[field] for field in ["id", "name", "birth_year", "sex", "medications", "goals",
-                                                   "publish_passphrase", "health_facts", "city"]])
+                                                   "publish_passphrase", "health_facts", "city", "visit"]])
         # bit_xor(hash(...)) boils all the readings down to one number that changes if any of them does.
         data.append([
             db.query_value("SELECT count(*) FROM bp_readings WHERE person_id = ?", [person["id"]]),
@@ -209,6 +209,8 @@ def website_fingerprint():
                               FROM bp_readings WHERE person_id = ?""", [person["id"]]),
             db.query_value("""SELECT bit_xor(hash(day, test, typed_value, typed_unit))
                               FROM lab_results WHERE person_id = ?""", [person["id"]]),
+            db.query_value("""SELECT bit_xor(hash(id, ts, sit_sys, one_sys, three_sys))
+                              FROM standing_checks WHERE person_id = ?""", [person["id"]]),
             # Only whether there's weather at all: a new day of it isn't worth a republish.
             db.query_value("SELECT count(*) > 0 FROM weather WHERE person_id = ?", [person["id"]]),
             db.query_value("SELECT max(id) FROM uploads WHERE person_id = ? AND status = 'done'", [person["id"]])])

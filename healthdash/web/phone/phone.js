@@ -7,7 +7,7 @@
   const { two, dayOf, daysAgo, streak } = self.Store;
   const app = document.getElementById("app");
   const fresh = () => ({ lang: (navigator.language || "zh").toLowerCase().startsWith("en") ? "en" : "zh",
-    token: null, key: null, device: null, readings: [], queue: [], on: false, times: ["08:00", "19:00"], second: true, asked: false });
+    token: null, key: null, device: null, readings: [], checks: [], queue: [], on: false, times: ["08:00", "19:00"], second: true, asked: false });
   let state = fresh(), screen = "", skipInstall = false, installPrompt = null, trouble = false, vapidKey = null;
 
   const t = (name, n) => self.say(state.lang, name, n);
@@ -215,10 +215,12 @@
   // ---- recording --------------------------------------------------------------------
   const PARTS = ["sys", "dia", "pulse"];
   let typed, part, when;
+  let check = null;   // while a standing-up check is going on (see below)
   // A number starting with 1 or 2 has three digits (128), any other has two (82).
   const complete = (s) => s.length === (/^[12]/.test(s) ? 3 : 2);
 
-  function startRecord() { typed = { sys: "", dia: "", pulse: "" }; part = "sys"; when = ""; record(); }
+  function clearPad() { typed = { sys: "", dia: "", pulse: "" }; part = "sys"; when = ""; }
+  function startRecord() { check = null; clearPad(); record(); }
 
   function press(key) {
     if (key === "erase") {
@@ -252,6 +254,7 @@
     const sys = Number(typed.sys), dia = Number(typed.dia), pulse = Number(typed.pulse) || null;
     const problem = problemWith(sys, dia, pulse, at);
     if (problem) { part = problem[1]; return record(t(problem[0])); }
+    if (check && check.step !== "sit") return savedStanding([sys, dia, pulse]);
     saving = true;
     const before = { readings: state.readings, queue: state.queue };
     try {
@@ -261,7 +264,8 @@
       state.queue = [...state.queue, message];
       await save();
       if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
-      home(reading);
+      if (!check || ["critical", "low"].includes(level(sys, dia))) { check = null; home(reading); }   // no standing up now
+      else { justSaved = reading; Object.assign(check, { ts: reading.ts, sit: [sys, dia, pulse] }); standUp(); }
       sendWaiting();
     } catch (e) {
       Object.assign(state, before);
@@ -284,12 +288,17 @@
         h("input", { id: "when", type: "datetime-local", value: when, onchange: (e) => { when = e.target.value; record(); } }))
       : h("button.date", { type: "button", onclick: () => { when = today + "T" + two(now.getHours()) + ":" + two(now.getMinutes()); record(); } },
         h("strong", null, fullDate(today)), h("span", null, t("when_now")), h("span.link", null, t("when_change")));
+    const standing = check && check.step !== "sit";
+    const middle = !check ? time : !standing ? h("p.step", null, t("check_sit"))
+      : h("div.step", null, h("strong", { id: "clock" }, standingFor()), " ", h("span", null, t("check_" + check.step)));
     const ready = complete(typed.sys) && complete(typed.dia);
     const prompt = ready && complete(typed.pulse) ? "type_done" : "type_" + part;
-    show("record", topBar(t("record_title"), state.readings.length ? () => home() : null),
+    show("record", topBar(t(check ? "check_title" : "record_title"), state.readings.length ? () => { check = null; home(); } : null),
       h("p.prompt" + (error ? ".error" : ""), { role: error ? "alert" : "status" }, error || t(prompt)),
-      h("div.numbers", null, boxes), time,
-      h("button.big", { type: "button", disabled: !ready, onclick: saveReading }, t("save")),
+      h("div.numbers", null, boxes), middle,
+      h("button.big", { type: "button", disabled: !ready, onclick: saveReading }, t(check ? "check_next" : "save")),
+      standing ? h("div.stops", null, h("button.plain", { type: "button", onclick: () => finishCheck(true) }, t("check_dizzy")),
+        check.step === "three" ? h("button.plain", { type: "button", onclick: askDizzy }, t("check_skip")) : null) : null,
       h("div.keys", { role: "group", "aria-label": t("keyboard") }, keys));
   }
 
@@ -298,6 +307,82 @@
     if (/^[0-9]$/.test(e.key)) press(e.key);
     else if (e.key === "Backspace") press("erase");
   });
+
+  // ---- standing-up check --------------------------------------------------------------
+  // Sitting, then 1 and 3 minutes after standing. The numbers are typed on the same pad. The sitting
+  // reading is saved like any other; the standing ones are sent on their own, so no average uses them.
+  const standingFor = () => {
+    const seconds = Math.floor((Date.now() - check.stoodAt) / 1000);
+    return Math.floor(seconds / 60) + ":" + two(seconds % 60);
+  };
+  setInterval(() => {
+    const clock = document.getElementById("clock");
+    if (clock && check && check.stoodAt) clock.textContent = standingFor();
+  }, 500);
+
+  // The same limits as BIG_DROP_TOP and BIG_DROP_BOTTOM in standing.py.
+  function bigDrop(sit, later) { return later.some((r) => r && (sit[0] - r[0] >= 20 || sit[1] - r[1] >= 10)); }
+
+  function startCheck() {
+    show("setup", topBar(t("check_title"), () => home()), h("p", null, t("check_about")),
+      h("ol", null, h("li", null, t("check_1")), h("li", null, t("check_2")), h("li", null, t("check_3"))),
+      h("p.card", null, t("check_safe")),
+      h("button.big", { type: "button", onclick: () => { check = { step: "sit", sit: null, one: null, three: null }; clearPad(); record(); } }, t("check_start")));
+  }
+  function standUp() {
+    show("setup", h("h1", null, t("check_up")), h("p", null, t("check_up_text")),
+      h("button.big", { type: "button", onclick: () => { check.step = "one"; check.stoodAt = Date.now(); clearPad(); record(); } }, t("check_standing")),
+      h("button.plain", { type: "button", onclick: () => { check = null; home(); } }, t("back")));
+  }
+  function savedStanding(numbers) {
+    check[check.step] = numbers;
+    if (check.step === "three" || level(numbers[0], numbers[1]) === "low") return askDizzy();
+    check.step = "three"; clearPad(); record();
+  }
+  function askDizzy() {
+    show("setup", h("h1", null, t("check_ask")),
+      h("button.big.second", { type: "button", onclick: () => finishCheck(false) }, t("check_no")),
+      h("button.big.second", { type: "button", onclick: () => finishCheck(true) }, t("check_yes")));
+  }
+  async function finishCheck(dizzy) {
+    if (saving) return;
+    saving = true;
+    const before = { checks: state.checks, queue: state.queue };
+    try {
+      const done = { id: newId(), ts: check.ts, sit: check.sit, one: check.one, three: check.three, dizzy };
+      const message = await lock({ type: "standing", ...done });
+      state.checks = [...state.checks, done].slice(-50);
+      state.queue = [...state.queue, message];
+      await save();
+      check = null;
+      checkResult(done);
+      sendWaiting();
+    } catch (e) {
+      Object.assign(state, before);
+      show("setup", h("p.error", { role: "alert" }, t("err_store")), h("button.big", { type: "button", onclick: () => home() }, t("back")));
+    } finally { saving = false; }
+  }
+  const checkNumbers = (c) => [c.sit, c.one, c.three].filter(Boolean).map((r) => r[0] + "/" + r[1]).join(" → ");
+  function checkResult(c) {
+    const drop = bigDrop(c.sit, [c.one, c.three]);
+    show("setup", h("h1", null, t("check_title")), h("section.card.result", { role: "status" },
+      h("div.reading.steps", null, checkNumbers(c)),
+      drop ? h("p", null, t("check_drop")) : null, c.dizzy ? h("p", null, t("check_felt")) : null,
+      !drop && !c.dizzy ? h("p", null, t("check_fine")) : null),
+    h("button.big", { type: "button", onclick: () => home() }, t("check_done")));
+  }
+  async function removeCheck(c) {
+    if (!confirm(t("check_remove"))) return;
+    const message = await lock({ type: "delete_standing", id: c.id });
+    state.checks = state.checks.filter((other) => other !== c);
+    state.queue = [...state.queue, message];
+    await save();
+    home();
+    sendWaiting();
+  }
+  const pastChecks = () => (state.checks.length ? [h("h2", null, t("check_past")), h("ul.list", null, state.checks.slice(-5).reverse().map((c) =>
+    h("li.check", null, h("span", null, fullDate(c.ts.slice(0, 10)), h("strong", null, checkNumbers(c))),
+      h("button.plain", { type: "button", onclick: () => removeCheck(c) }, t("remove")))))] : null);
 
   // ---- main screen ------------------------------------------------------------------
   // The same limits as bp_category in analysis.py, plus a gentle note for low readings.
@@ -376,9 +461,10 @@
     show("home", topBar(t(doneToday ? "done_today" : "not_today")), h("p.today-date", null, fullDate(daysAgo(0))),
       result, h("section.card", null, h("p.cheer", null, cheer), h("ul.week", { "aria-label": t("last_week") }, week)), button, counted,
       justSaved || waiting ? h("p.sent", { role: "status" }, !waiting ? "✓ " + t("sent") : t(trouble ? "trouble" : "waiting")) : null,
+      h("button.plain", { type: "button", onclick: startCheck }, t("check_title")),
       recentWeek.length > 1 ? h("section.card.average", null, h("span", null, t("average")), h("strong", null, mean("sys") + "/" + mean("dia"))) : null,
       list.length ? h("h2", null, t("recent")) : null,
-      history(list),
+      history(list), pastChecks(),
       h("p.small", null, t("medical")));
   }
 

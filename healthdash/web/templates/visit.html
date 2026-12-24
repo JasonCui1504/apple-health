@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ person.name }} · Visit{% endblock %}
+{% block main %}
+<section class="page-head">
+  <div><h1>{{ person.name }}: doctor's visit</h1>
+    <p class="meta">Makes a one-page summary to hand to the doctor. All optional.</p></div>
+  <div class="actions"><a class="btn" href="/p/{{ person.id }}/report.pdf" target="_blank" rel="noopener">Full report</a>
+    <a class="btn primary" href="/p/{{ person.id }}/summary.pdf" target="_blank" rel="noopener">One-page summary</a></div>
+</section>
+{% if error %}<div class="flash err" role="alert"><span class="icon">▲</span>{{ error }} Nothing was saved yet.</div>{% endif %}
+{% if saved == 1 %}<div class="flash ok" role="status"><span class="icon">●</span>Saved. <a href="/p/{{ person.id }}/summary.pdf" target="_blank" rel="noopener">Open the summary</a></div>{% endif %}
+{% if saved == 2 %}<div class="flash ok" role="status"><span class="icon">●</span>Ready for the next visit. The summary now compares with this one.</div>{% endif %}
+<form method="post" action="/p/{{ person.id }}/visit">
+  <div class="two-col">
+    <section class="panel">
+      <h2>Dates</h2>
+      <p class="hint">The summary shows what changed since the last visit. Without a date, it covers the last 30 days.</p>
+      <div class="row">
+        <div class="field"><label for="last">Last visit</label><input type="date" id="last" name="last" value="{{ values.last }}" max="{{ today }}"></div>
+        <div class="field"><label for="next">Next visit</label><input type="date" id="next" name="next" value="{{ values.next }}"></div>
+      </div>
+      <p class="hint">The blood pressure target is below {{ target }}. If the doctor set a different one, change it under <a href="/p/{{ person.id }}/goals">Goals</a>.</p>
+    </section>
+    <section class="panel">
+      <h2>Doses missed in the last 7 days</h2>
+      {% if medications %}
+      <p class="hint">Doctors usually ask this before changing a dose. Enter 0 if none were missed, or leave it empty if you don't know.{% if missed_on %} Last answered {{ missed_on.strftime('%b %-d, %Y') }}.{% endif %}</p>
+      {% for m in medications %}
+      <div class="dose-row"><label for="missed_{{ loop.index0 }}">{{ m.name }}</label>
+        <input type="number" id="missed_{{ loop.index0 }}" name="missed_{{ loop.index0 }}" min="0" max="50" value="{{ values.get('missed_' ~ loop.index0, '') }}" inputmode="numeric"></div>
+      {% endfor %}
+      {% if missed_on %}<label class="check"><input type="checkbox" name="still_true" value="1">These numbers are for the 7 days up to today</label>{% endif %}
+      {% else %}<p class="hint">Add the medications in <a href="/p/{{ person.id }}/profile">Profile</a> first.</p>{% endif %}
+    </section>
+  </div>
+  <section class="panel" style="margin-top:18px">
+    <h2>Top three questions</h2>
+    <p class="hint">Printed on the summary as typed, so use the language the doctor reads.</p>
+    {% for n in questions %}
+    <div class="field"><label for="question_{{ n }}">Question {{ n + 1 }}</label><input type="text" id="question_{{ n }}" name="question_{{ n }}" value="{{ values.get('question_' ~ n, '') }}" maxlength="200" {% if n == 0 %}placeholder="e.g. Could the ankle swelling come from the amlodipine?"{% endif %}></div>
+    {% endfor %}
+  </section>
+  <div style="margin-top:18px"><button class="btn primary" type="submit">Save</button></div>
+</form>
+<section class="panel" style="margin-top:36px">
+  <h2>After the visit</h2>
+  <p class="hint">Makes this visit the "last visit", and clears the questions and missed doses for next time.</p>
+  <form method="post" action="/p/{{ person.id }}/visit/done" data-confirm="Clear the questions and missed doses, and start on the next visit?"><button class="btn" type="submit">The visit is done</button></form>
+</section>
+{% endblock %}

@@ -319,6 +319,9 @@ pre { background: var(--canvas); border: 1px solid var(--line); border-radius: 1
 .paper-list li { margin-bottom: 6px; font-size: 14px; }
 .paper-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
 @media (max-width: 640px) { .paper-pair { grid-template-columns: 1fr; } }
+.paper + .paper { margin-top: 28px; }
+.paper-big { font-size: 15px; margin: 0 0 10px; }
+.paper-big strong { font-size: 34px; margin-right: 10px; font-variant-numeric: tabular-nums; }
 .paper-foot { margin-top: 30px; color: #777; font-size: 12px; border-top: 1px solid #eee; padding-top: 10px; }
 
 @media print {
@@ -326,6 +329,7 @@ pre { background: var(--canvas); border: 1px solid var(--line); border-radius: 1
   .site-header, .site-footer, .no-print { display: none !important; }
   main { padding: 0; max-width: none; }
   .paper { box-shadow: none; padding: 0; max-width: none; }
+  .paper + .paper { margin-top: 0; break-before: page; }
   .paper table { font-size: 11px; }
   .paper td, .paper th { padding: 5px 6px; }
   .paper h2 { break-after: avoid; }
@@ -387,3 +391,9 @@ html:lang(zh-CN) body { font-family: "PingFang SC", "Hiragino Sans GB", "Microso
 .history dd { margin: 0; color: var(--prose); font-variant-numeric: tabular-nums; }
 .med-row { grid-template-columns: 1fr 1fr; }
 .med-row + .med-row { border-top: 1px solid var(--line); padding-top: 14px; }
+
+/* ---- standing-up check and visit pages --------------------------------------------------- */
+.stand-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 8px 12px; align-items: center; max-width: 620px; }
+.stand-grid .muted { font-size: 13px; }
+.dose-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px; gap: 12px; align-items: center; margin-bottom: 10px; }
+.dose-row label { margin: 0; overflow-wrap: anywhere; }

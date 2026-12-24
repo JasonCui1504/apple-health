@@ -603,46 +603,59 @@
     back.href = "#";
     const right = el("div", "report-tools", null, bar);
     languageSwitch(right, rerender);
-    const pdf = el("a", "btn primary", t("Download PDF", "下载 PDF"), right);
-    const fileName = "health-report-" + (R.name || "report").toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".pdf";
-    if (opts.mode === "local") {
-      pdf.href = `/p/${p.person.id}/report.pdf`;
-      pdf.target = "_blank";
-      pdf.rel = "noopener";
-    } else if (p.report_pdf) {
-      // Published site: the PDF came inside the locked data; turn it back into a file.
-      const bytes = Uint8Array.from(atob(p.report_pdf), (ch) => ch.charCodeAt(0));
-      pdf.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-      pdf.download = fileName;
-    } else pdf.remove();
+    const pdfButton = (cls, label, address, name, inside) => {
+      if (opts.mode !== "local" && !inside) return;
+      const pdf = el("a", cls, label, right);
+      if (opts.mode === "local") {
+        pdf.href = `/p/${p.person.id}/${address}`;
+        pdf.target = "_blank";
+        pdf.rel = "noopener";
+      } else {   // Published site: the PDF came inside the locked data; turn it back into a file.
+        const bytes = Uint8Array.from(atob(inside), (ch) => ch.charCodeAt(0));
+        pdf.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        pdf.download = name + (R.name || "report").toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".pdf";
+      }
+    };
+    pdfButton("btn", t("One-page PDF", "一页摘要 PDF"), "summary.pdf", "visit-summary-", p.summary_pdf);
+    pdfButton("btn primary", t("Full PDF", "完整 PDF"), "report.pdf", "health-report-", p.report_pdf);
     if (LANG === "zh") {
       el("p", "report-note no-print", "医生报告保持英文，方便直接交给医生看。内容和下载的 PDF 完全一样。", root);
     }
 
+    if (R.summary) drawPaper(root, R.summary, R.summary.details, R.footer);
+    drawPaper(root, R, `${R.details} · Medications: ${R.medications}`, R.footer);
+  }
+
+  function drawPaper(root, doc, details, footer) {
     const paper = el("article", "paper", null, root);
     paper.lang = "en";
     const hd = el("header", "paper-head", null, paper);
-    el("h1", null, R.title, hd);
-    el("p", "paper-meta", `${R.details} · Medications: ${R.medications}`, hd);
-    el("p", "paper-meta", R.period, hd);
+    el("h1", null, doc.title, hd);
+    el("p", "paper-meta", details, hd);
+    el("p", "paper-meta", doc.period, hd);
 
     let pair = null;
-    R.sections.forEach((s) => {
+    doc.sections.forEach((s) => {
       let parent = paper;
       if (s.side_by_side) {
         if (!pair) pair = el("div", "paper-pair", null, paper);
         parent = el("div", null, null, pair);
       } else pair = null;
       el("h2", s.new_page ? "page-break" : null, s.title, parent);
+      if (s.big) {
+        const line = el("p", "paper-big", null, parent);
+        el("strong", null, s.big, line);
+        line.append(s.big_text);
+      }
       if (s.kind === "table") reportTable(parent, s.table);
       else if (s.kind === "chart") reportChart(parent, s.chart, paper);
       else if (s.kind === "list") {
-        const ul = el("ul", "paper-list", null, parent);
+        const ul = el(s.numbered ? "ol" : "ul", "paper-list", null, parent);
         s.items.forEach((item) => el("li", null, item, ul));
       }
       if (s.note) el("p", "paper-note", s.note, parent);
     });
-    el("p", "paper-foot", R.footer, paper);
+    el("p", "paper-foot", footer, paper);
   }
 
   function reportTable(parent, table) {
