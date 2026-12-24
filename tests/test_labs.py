@@ -37,10 +37,15 @@ def days_ago(days):
 
 # ---- the numbers -----------------------------------------------------------------------
 def test_heart_risk_matches_the_published_calculator():
-    # The example in the "preventr" package's documentation: 14.7%.
-    risk = ten_year_risk(sex="female", age=50, total_chol=200, hdl=45, systolic=160, egfr=90, bp_meds=True,
-                         statin=False, diabetes=True, smoker=False)
-    assert round(risk, 1) == 14.7
+    # The paper's own example (Khan et al., Results): 5.4%, or 9.3% for a smoker.
+    woman = dict(sex="female", age=50, total_chol=240, hdl=55, systolic=160, egfr=90, bp_meds=True, statin=False,
+                 diabetes=False, smoker=False)
+    assert round(ten_year_risk(**woman), 1) == 5.4
+    assert round(ten_year_risk(**dict(woman, smoker=True)), 1) == 9.3
+    # The example in the "preventr" package's documentation, and the same numbers for a man.
+    other = dict(woman, total_chol=200, hdl=45, diabetes=True)
+    assert round(ten_year_risk(**other), 1) == 14.7
+    assert round(ten_year_risk(**dict(other, sex="male")), 1) == 16.3
 
 
 @pytest.mark.parametrize("sex", ["female", "male"])
@@ -220,6 +225,8 @@ def test_medication_dates_and_city_in_profile(home, monkeypatch):
     assert person["medications"] == [{"name": "A", "time": "08:00", "start": "2026-01-01"},
                                      {"name": "B", "time": "", "start": "2026-02-01"}]
     assert "B can&#39;t stop before it starts" in text
+    assert weather.find_city("springfield, IL")["latitude"] == 39.8
+    assert weather.find_city("Springfield, MO, USA")["latitude"] == 37.2
     assert (person["city"], person["latitude"]) == ("Springfield, Illinois, United States", 39.8)
 
     def offline(*_, **__):

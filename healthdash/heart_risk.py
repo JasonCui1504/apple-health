@@ -7,7 +7,7 @@ This is the "base" model for total cardiovascular disease, from:
     Equations. Circulation. 2024;149(6):430-449. (Supplemental Table S12A)
 
 The calculator covers people aged 30 to 79 who have never had heart disease or a stroke.
-Don't change the numbers below: they're the published ones (tests/test_labs.py checks them).
+Don't change the numbers below: they're the published ones (tests/test_labs.py checks them against published examples).
 """
 
 import math

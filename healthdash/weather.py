@@ -25,6 +25,18 @@ SECONDS_BETWEEN_CHECKS = 6 * 60 * 60
 WAKE_UP = threading.Event()   # set when someone's city changes, so it doesn't wait 6 hours
 
 
+# So that "Boston, MA" works: the weather service only knows the full names.
+SHORT_NAMES = {"usa": "united states", "uk": "united kingdom"}
+for pair in ("al alabama,ak alaska,az arizona,ar arkansas,ca california,co colorado,ct connecticut,de delaware,"
+             "dc district of columbia,fl florida,ga georgia,hi hawaii,id idaho,il illinois,in indiana,ia iowa,ks kansas,"
+             "ky kentucky,la louisiana,me maine,md maryland,ma massachusetts,mi michigan,mn minnesota,ms mississippi,"
+             "mo missouri,mt montana,ne nebraska,nv nevada,nh new hampshire,nj new jersey,nm new mexico,ny new york,"
+             "nc north carolina,nd north dakota,oh ohio,ok oklahoma,or oregon,pa pennsylvania,ri rhode island,"
+             "sc south carolina,sd south dakota,tn tennessee,tx texas,ut utah,vt vermont,va virginia,wa washington,"
+             "wv west virginia,wi wisconsin,wy wyoming").split(","):
+    SHORT_NAMES[pair.split(" ", 1)[0]] = pair.split(" ", 1)[1]
+
+
 class WeatherProblem(Exception):
     """An error with a message meant for the person using the app."""
 
@@ -34,6 +46,11 @@ def ask(address, parameters):
         answer = httpx.get(address, params=parameters, timeout=15)
         answer.raise_for_status()
         return answer.json()
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code == 429:
+            raise WeatherProblem("The weather service (open-meteo.com) has had too many requests from this internet "
+                                 "connection today. Try again tomorrow.")
+        raise WeatherProblem("The weather service (open-meteo.com) isn't working right now. Try again later.")
     except (httpx.HTTPError, ValueError):
         raise WeatherProblem("Couldn't reach the weather service (open-meteo.com). Try again later.")
 
@@ -48,7 +65,7 @@ def find_city(text):
     wanted = [part.strip().lower() for part in area.split(",") if part.strip()]
     for place in places:
         areas = [str(place.get(key) or "").lower() for key in ["admin1", "admin2", "country", "country_code"]]
-        if all(part in areas for part in wanted):
+        if all(part in areas or SHORT_NAMES.get(part) in areas for part in wanted):
             words = [place["name"], place.get("admin1"), place.get("country")]
             # One decimal is within about 5 miles: plenty for the weather, and not an address.
             return {"city": ", ".join(word for word in words if word),
