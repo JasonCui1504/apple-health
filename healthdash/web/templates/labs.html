@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ person.name }} · Labs{% endblock %}
+{% block main %}
+<section class="page-head">
+  <div><h1>{{ person.name }}: labs</h1>
+    <p class="meta">Copy numbers from a blood or urine test report. All optional: fill in only what's on the report.</p></div>
+  <div class="actions"><a class="btn" href="/p/{{ person.id }}">View dashboard</a></div>
+</section>
+{% if error %}<div class="flash err" role="alert"><span class="icon">▲</span>{{ error }} Nothing was saved yet.</div>{% endif %}
+{% if added %}<div class="flash ok" role="status"><span class="icon">●</span>{{ added }} <a href="/p/{{ person.id }}">See what they show</a></div>{% endif %}
+
+<form method="post" action="/p/{{ person.id }}/labs">
+  <section class="panel">
+    <h2>Add a report</h2>
+    <p class="hint">Pick the unit printed on the report. To correct a number, enter it again with the same date.</p>
+    <div class="field lab-date"><label for="day">Date of the test</label><input type="date" id="day" name="day" value="{{ day }}" max="{{ today }}" required></div>
+    <div class="lab-groups">
+      {% for group, tests in groups.items() %}
+      <fieldset class="lab-group">
+        <legend>{{ group }}</legend>
+        {% for t in tests %}
+        <div class="lab-row">
+          <label for="value_{{ t.id }}">{{ t.label }}</label>
+          <input type="text" inputmode="decimal" id="value_{{ t.id }}" name="value_{{ t.id }}" value="{{ t.typed }}" maxlength="20" autocomplete="off">
+          {% if t.units|length > 1 %}
+          <select name="unit_{{ t.id }}" aria-label="{{ t.label }} unit">{% for u in t.units %}<option {{ 'selected' if u == t.unit }}>{{ u }}</option>{% endfor %}</select>
+          {% else %}<input type="hidden" name="unit_{{ t.id }}" value="{{ t.units[0] }}"><span class="muted">{{ t.units[0] }}</span>{% endif %}
+        </div>
+        {% endfor %}
+      </fieldset>
+      {% endfor %}
+    </div>
+    <button class="btn primary" type="submit">Save numbers</button>
+  </section>
+</form>
+
+<form method="post" action="/p/{{ person.id }}/health-facts" id="facts">
+  <section class="panel" style="margin-top:18px">
+    <h2>For the 10-year heart risk</h2>
+    <p class="hint">The estimate also needs total and HDL cholesterol, creatinine or eGFR, and the birth year and sex from <a href="/p/{{ person.id }}/profile">Profile</a>. It covers ages 30 to 79.</p>
+    <div class="fact-grid">
+      {% for key, question in questions.items() %}
+      <div class="field"><label for="fact_{{ key }}">{{ question }}</label>
+        <select id="fact_{{ key }}" name="{{ key }}">
+          <option value="">Not set</option>
+          <option value="no" {{ 'selected' if person.health_facts.get(key) == false }}>No</option>
+          <option value="yes" {{ 'selected' if person.health_facts.get(key) == true }}>Yes</option></select></div>
+      {% endfor %}
+    </div>
+    <button class="btn" type="submit">Save answers</button>
+  </section>
+</form>
+
+<section class="panel" id="results" style="margin-top:18px">
+  <h2>Saved results</h2>
+  {% if results %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Date</th><th>Test</th><th>Result</th><th></th></tr></thead>
+    <tbody>{% for r in results %}
+      <tr><td>{{ r.day.strftime('%b %-d, %Y') }}</td><td>{{ r.label }}</td><td><strong>{{ r.text }}</strong></td>
+      <td><form method="post" action="/p/{{ person.id }}/labs/{{ r.id }}/delete" data-confirm="Delete this result?"><button class="btn link" type="submit">Delete</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">Nothing entered yet.</p>{% endif %}
+</section>
+{% endblock %}

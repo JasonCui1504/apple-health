@@ -90,7 +90,7 @@ main { max-width: 1180px; width: 100%; margin: 0 auto; padding: 28px 24px 64px; 
 .btn.link { background: none; border: none; padding: 0; color: var(--faint); font-size: 13px; }
 .btn.link:hover { color: var(--bad-text); }
 label { display: block; font-size: 13px; color: var(--subtle); margin-bottom: 6px; }
-input[type=text], input[type=number], input[type=password], input[type=datetime-local], input[type=time], select, textarea {
+input[type=text], input[type=number], input[type=password], input[type=datetime-local], input[type=time], input[type=date], select, textarea {
   width: 100%; background: var(--canvas); color: var(--prose); border: 1px solid var(--line);
   border-radius: 10px; padding: 10px 12px; font: inherit;
 }
@@ -319,6 +319,9 @@ pre { background: var(--canvas); border: 1px solid var(--line); border-radius: 1
 .paper-list li { margin-bottom: 6px; font-size: 14px; }
 .paper-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
 @media (max-width: 640px) { .paper-pair { grid-template-columns: 1fr; } }
+.paper + .paper { margin-top: 28px; }
+.paper-big { font-size: 15px; margin: 0 0 10px; }
+.paper-big strong { font-size: 34px; margin-right: 10px; font-variant-numeric: tabular-nums; }
 .paper-foot { margin-top: 30px; color: #777; font-size: 12px; border-top: 1px solid #eee; padding-top: 10px; }
 
 @media print {
@@ -326,6 +329,7 @@ pre { background: var(--canvas); border: 1px solid var(--line); border-radius: 1
   .site-header, .site-footer, .no-print { display: none !important; }
   main { padding: 0; max-width: none; }
   .paper { box-shadow: none; padding: 0; max-width: none; }
+  .paper + .paper { margin-top: 0; break-before: page; }
   .paper table { font-size: 11px; }
   .paper td, .paper th { padding: 5px 6px; }
   .paper h2 { break-after: avoid; }
@@ -371,3 +375,25 @@ pre { background: var(--canvas); border: 1px solid var(--line); border-radius: 1
 html:lang(zh-CN) body { font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", var(--font, system-ui), sans-serif; }
 .unlock-card h1 .zh { display: block; font-size: 17px; color: var(--muted, var(--faint)); font-weight: 500; margin-top: 4px; }
 .unlock-card p[lang="zh-CN"] { margin-top: -14px; }
+
+/* ---- labs page, and dated test results on the dashboard -------------------------------- */
+.lab-date { max-width: 240px; }
+.lab-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 36px; margin-bottom: 18px; }
+.lab-group { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
+.lab-group legend { font-weight: 600; margin-bottom: 8px; padding: 0; }
+.lab-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px 112px; gap: 8px; align-items: center; margin-bottom: 8px; }
+.lab-row label { margin: 0; }
+.lab-row .muted { font-size: 13px; }
+.fact-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; }
+@media (max-width: 860px) { .lab-groups, .fact-grid { grid-template-columns: 1fr; } }
+.history { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; font-size: 13px; }
+.history dt { color: var(--faint); }
+.history dd { margin: 0; color: var(--prose); font-variant-numeric: tabular-nums; }
+.med-row { grid-template-columns: 1fr 1fr; }
+.med-row + .med-row { border-top: 1px solid var(--line); padding-top: 14px; }
+
+/* ---- standing-up check and visit pages --------------------------------------------------- */
+.stand-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); gap: 8px 12px; align-items: center; max-width: 620px; }
+.stand-grid .muted { font-size: 13px; }
+.dose-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px; gap: 12px; align-items: center; margin-bottom: 10px; }
+.dose-row label { margin: 0; overflow-wrap: anywhere; }

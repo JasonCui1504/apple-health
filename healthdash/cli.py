@@ -9,6 +9,7 @@ Command line:  healthdash serve | import | publish | people | demo
 """
 
 import argparse
+import math
 import os
 import random
 import sys
@@ -116,7 +117,9 @@ def make_demo(days=180):
     db.open_database()
     end = date.today()
 
-    dad = db.add_person("Dad", medications=[{"name": "Amlodipine 5 mg", "time": "08:00"}],
+    dad = db.add_person("Dad", birth_year=end.year - 65, sex="male",
+                        medications=[{"name": "Amlodipine 5 mg", "time": "08:00",
+                                      "start": (end - timedelta(days=90)).isoformat()}],
                         publish_passphrase="demo-dad-passphrase-only")
     dad_file = home / "dad_export.zip"
     generate(dad_file, days=days, end=end, seed=11, bp_per_week=3.2, owner="Dad")
@@ -135,6 +138,7 @@ def make_demo(days=180):
         when = datetime.combine(day, datetime.min.time()) + timedelta(hours=13, minutes=rng.randint(0, 50))
         add_reading_by_hand(dad, when, systolic, 84 + rng.randint(-4, 4), 70 + rng.randint(-5, 5), tags)
     rebuild_daily(dad)
+    add_demo_records(dad, end, days)
 
     mom = db.add_person("Mom")
     mom_file = home / "mom_export.zip"
@@ -151,6 +155,41 @@ def make_demo(days=180):
     mom_file.unlink(missing_ok=True)
     db.close_database()
     return {"people": ["Dad", "Mom"], "home": str(home)}
+
+
+def add_demo_records(person_id, end, days):
+    """Made-up blood tests, standing-up checks, Watch alerts, visit and weather (so the demo never goes online)."""
+    import pandas as pd
+
+    from healthdash import labs, standing
+
+    db.update_person(person_id, health_facts={"heart_disease": False, "diabetes": False, "smoker": False, "statin": False})
+    older = {"total_chol": "221", "ldl": "148", "hdl": "44", "triglycerides": "165", "creatinine": "1.02",
+             "uacr": "24", "hba1c": "6.1"}
+    newer = {"total_chol": "192", "ldl": "104", "hdl": "47", "triglycerides": "140", "creatinine": "1.05",
+             "uacr": "18", "hba1c": "5.6", "hemoglobin": "14.6", "tsh": "2.1", "crp": "1.4", "lpa_nmol": "38"}
+    for days_ago, numbers in [(max(days - 20, 30), older), (12, newer)]:
+        labs.save_report(person_id, end - timedelta(days=days_ago),
+                         {test: (text, labs.standard_unit(test)) for test, text in numbers.items()})
+    for days_ago, sitting, one, three, dizzy in [(75, [136, 84, 66], [130, 82, 72], [131, 83, 71], False),
+                                                 (6, [134, 82, 65], [112, 74, 78], [121, 78, 74], True)]:
+        when = datetime.combine(end - timedelta(days=days_ago), datetime.min.time()) + timedelta(hours=9)
+        standing.save_check(person_id, when, sitting, one, three, dizzy)
+    for name, days_ago in [("IrregularHeartRhythmEvent", 40), ("IrregularHeartRhythmEvent", 9), ("HighHeartRateEvent", 70)]:
+        when = datetime.combine(end - timedelta(days=days_ago), datetime.min.time()) + timedelta(hours=14)
+        db.execute("INSERT INTO events (person_id, type, start_ts, end_ts, source) VALUES (?, ?, ?, ?, ?)",
+                   [person_id, name, when, when, "Dad's Apple Watch"])
+    db.update_person(person_id, visit={
+        "last": (end - timedelta(days=95)).isoformat(), "next": (end + timedelta(days=7)).isoformat(),
+        "missed": {"Amlodipine 5 mg": 1}, "missed_on": end.isoformat(),
+        "questions": ["Should I worry about feeling dizzy when I stand up?", "Do I need a heart monitor for the Watch alerts?"]})
+    rng = random.Random(8)
+    rows = []
+    for number in range(days + 1):
+        day = end - timedelta(days=number)
+        season = math.cos((day.timetuple().tm_yday - 20) / 365 * 2 * math.pi)   # coldest around January 20
+        rows.append({"person_id": person_id, "day": pd.Timestamp(day), "temp_c": round(11 - 12 * season + rng.gauss(0, 3), 1)})
+    db.insert_new_rows("weather", pd.DataFrame(rows), ["person_id", "day", "temp_c"], ["person_id", "day"])
 
 
 if __name__ == "__main__":

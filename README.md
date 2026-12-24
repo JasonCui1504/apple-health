@@ -40,7 +40,9 @@ Dad's iPhone ──export.zip──► shared iCloud folder ──► your Mac (
 
 * **Everything is computed on your Mac.** Data lives in `~/HealthDash/health.duckdb`, outside this repo.
 * **Nothing on your Mac is reachable from the internet.** The local app listens on `127.0.0.1` only. Your Mac only makes
-  outgoing connections (iCloud sync, deploying the site).
+  outgoing connections (iCloud sync, deploying the site, and the weather if you set a city).
+* **Weather lookups are optional.** With a city set in *Profile*, the city and a range of dates go to
+  [Open-Meteo](https://open-meteo.com), a free weather service. Names and readings are never sent.
 * **The website only holds ciphertext.** Each person's dashboard is encrypted with *their* passphrase
   (AES-256-GCM, PBKDF2 600k) before it leaves the Mac, and decrypted in their browser. Raw data is never uploaded.
   Readings typed into the optional [phone app](#the-phone-app-recording-blood-pressure) travel encrypted too.
@@ -80,28 +82,52 @@ each compared with the person's own usual.
 **Trends:** blood pressure sittings with running averages and the 130/80 lines, resting HR, HRV, sleep stages and
 steps over 30 days, 90 days, 1 year or all time.
 
-**Insights** (18 to start). Each one waits until there's enough data and shows its progress ("12 of 30 sittings") until then:
+**Insights** (19 to start, plus 9 extras). Each one waits until there's enough data and shows its progress ("12 of 30 sittings") until then:
 
 | Area | Insights |
 |---|---|
 | Blood pressure | Where it stands · Morning vs evening · Long-term direction · Medication timing · Your tags (coffee, stress...) |
-| What moves your BP | Sleep vs BP · Yesterday's steps vs BP · HRV vs BP · Active weeks → next week's BP · Pattern scan across every metric (false-discovery corrected) |
+| What moves your BP | Sleep vs BP · Yesterday's steps vs BP · HRV vs BP · Active weeks → next week's BP · Weather vs BP · Pattern scan across every metric (false-discovery corrected) |
 | Heart & fitness | Resting HR trend · HRV trend · Recovery watch (vs your own normal) · VO₂ max trend |
 | Sleep & activity | Sleep schedule · Exercise vs deep sleep · Activity this month · Weekdays vs weekends |
+| Extras, only shown once there's something to show | Standing up · Alerts from the Watch |
+| Extras, only shown once something is typed in | Before and after a medication change · 10-year heart risk (PREVENT) · Kidneys and BP · Blood sugar · LDL cholesterol · Lp(a) · Resting HR and blood tests |
 
 Statistics are deliberately conservative: readings within 10 minutes are averaged into one *sitting*, results are
 given as differences in real units with a likely range, and labeled *Clear pattern*, *Likely pattern* or *No clear
 pattern yet*. It describes patterns, not causes, and isn't medical advice.
+
+**Labs:** the *Labs* page has a box for each number on a blood or urine test report (cholesterol, creatinine, eGFR, urine
+albumin, HbA1c, glucose, hemoglobin, TSH, CRP, Lp(a)), in US or metric units. Nothing is required, and each number only
+adds the insights it's for. A test once or twice a year is too little to look for patterns in, so these insights say where
+a number stands and whether it changed by more than it normally wobbles.
+
+**Standing-up check:** one blood pressure reading sitting, then 1 and 3 minutes after standing up. Do it in the phone app
+(it has a timer) or type it in on the *Data* page. A drop of 20 or more in the top number, or 10 in the bottom, or
+dizziness, is flagged for the doctor. The standing readings never count in the averages. Starting from sitting can miss a
+drop that only shows after lying down.
+
+**Watch alerts:** irregular rhythm, possible sleep apnea, possible high blood pressure, and high or low heart rate alerts
+are read from the Apple Health export and listed with their dates. The Watch only records the alerts switched on in its settings.
+
+**Doctor's visit:** the *Visit* page takes the dates of the last and next visit, up to three questions, and how many doses
+were missed this week. From that it makes a **one-page summary**: this week's average against the target (set under
+*Goals*), what changed since the last visit, medications, anything worrying, and the questions. Everything is optional.
+
+**Medication dates:** add *Started* and *Stopped* dates in *Profile* to compare blood pressure before and after a change.
+
+**Weather:** set a *City* in *Profile* and HealthDash looks up the outdoor temperature for the days with readings.
 
 **Goals:** each dashboard has a Goals section: for each daily goal (steps, exercise, sleep, blood pressure
 under 130/80, plus stand hours, active calories and stairs if switched on) it shows how many days it was hit over
 7 days, 30 days, 90 days, a year or all time, with a day-by-day strip, monthly bars, average and streaks. Change the
 goals and targets on the person's **Goals** page; as you type a target it shows how often it would have been hit.
 
-**Doctor report:** *Doctor report → Download PDF* (works on the published site too). The PDF is built on the Mac
+**Doctor report:** *Doctor report → Full PDF* or *One-page PDF* (both work on the published site too).
+The full one starts with the visit summary, and the pages below are the backup. The PDF is built on the Mac
 by `healthdash/report.py`, and the same data always gives a byte-for-byte identical file. The layout is fixed:
 
-| Page | Section | What's in it |
+| Page (after the summary) | Section | What's in it |
 |---|---|---|
 | 1 | 1. Home blood pressure | The same 8 rows every time, last 30 vs last 90 days: average, morning, evening, highest, lowest, number of sittings, sittings at or above 130/80, AHA category |
 | 1 | 2. Blood pressure, last 90 days | Dot chart on a fixed 60–180 mmHg scale, guide lines at 130 and 80 |
@@ -109,8 +135,9 @@ by `healthdash/report.py`, and the same data always gives a byte-for-byte identi
 | 1 | 4. Sleep and activity | Sleep, deep sleep, bedtime, steps, exercise per week, weight |
 | 2 | 5. Patterns to discuss | Up to 5 findings rated *clear* or *likely* (blood pressure, links, heart) |
 | 2 | 6. Blood pressure month by month | The last 6 calendar months: sittings, average, morning, evening, share at or above 130/80 |
-| 2 | 7. Everything checked | All 14 blood pressure, lifestyle-link and heart analyses, always in the same order: what each found and how sure it is (or how much more data it needs) |
+| 2 | 7. Everything checked | All 15 blood pressure, lifestyle-link and heart analyses, always in the same order: what each found and how sure it is (or how much more data it needs) |
 | 3+ | 8. Blood pressure log | Every reading from the last 30 days, with pulse and notes |
+| Last | 9+. Test results, medication dates, standing-up checks, Watch alerts, what these show | Only there if there are any |
 
 Anything missing shows "–" instead of moving things around.
 
@@ -217,6 +244,12 @@ healthdash/
   ingest/apple_types.py    Apple's names and units -> our short names, US units
   ingest/blood_pressure.py typed-in readings, CSV import, tags
   importer.py              one entry point for any file; background imports; inbox folders
+  labs.py                  numbers from test reports: units, checks, saving
+  heart_risk.py            the American Heart Association's 10-year risk formula (PREVENT)
+  standing.py              the standing-up check
+  watch_alerts.py          the Watch's own health alerts
+  visit.py                 the Visit page and the one-page summary for the doctor
+  weather.py               looks up the outdoor temperature for the person's city
   metrics.py               the daily summary (no double-counted steps, sleep nights)
   analysis.py              loads one person's data; sittings; statistics helpers
   insights/                the analyses, one file per area; the list is in insights/__init__.py

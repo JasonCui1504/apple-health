@@ -121,6 +121,19 @@ input::-webkit-date-and-time-value { text-align: center; margin: 0; }
   .record .date { min-height: 36px; padding: 2px; font-size: 16px; }
 }
 
+/* standing-up check */
+.step { text-align: center; min-height: 44px; padding: 6px; }
+.step strong { font-size: 28px; margin-right: 6px; color: var(--green); font-variant-numeric: tabular-nums; }
+.stops { display: flex; justify-content: space-around; gap: 10px; }
+.reading.steps { font-size: 30px; }
+.list .check { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 0; }
+.check strong { display: block; }
+@media (max-height: 640px) {
+  .record .step { min-height: 0; padding: 0; font-size: 16px; }
+  .record .step strong { font-size: 22px; }
+  .record .stops .plain { font-size: 16px; padding: 0 4px; }
+}
+
 /* main screen */
 .result { align-items: center; text-align: center; gap: 8px; }
 .reading { font-size: 56px; line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -148,6 +161,7 @@ input::-webkit-date-and-time-value { text-align: center; margin: 0; }
 .list strong { font-size: 23px; font-variant-numeric: tabular-nums; }
 .list .badge { justify-self: start; font-size: 14px; padding: 3px 8px; }
 .list .plain { font-size: 16px; padding: 4px 2px; }
+@media (max-width: 350px) { .list li { grid-template-columns: 46px auto minmax(0, 1fr) auto; gap: 5px; } .list strong { font-size: 20px; } .list .badge { font-size: 12px; padding: 3px 5px; } .list .time, .list .plain { font-size: 15px; } }
 
 /* settings */
 .toggle { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 52px; }

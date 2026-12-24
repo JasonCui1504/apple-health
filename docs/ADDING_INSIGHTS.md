@@ -57,7 +57,9 @@ to appear:
      "category": "links", "need": 30, "unit": "sittings", "function": links.standing_vs_bp},
 ```
 
-`category` is one of `bp`, `links`, `heart`, `lifestyle`. `need` is how many `unit`s
+`category` is one of `bp`, `links`, `heart`, `lifestyle`, or `records` for extras that depend on something
+typed in (test results, medication dates). An extra returns `None` when there's nothing typed in for it, and is
+then left off the dashboard. `need` is how many `unit`s
 are needed before it says anything. Until then it shows a progress bar.
 
 Then run `make test` (one test runs every insight on empty data, so a crash shows up
@@ -68,9 +70,12 @@ straight away) and `make demo-run` to see it.
 | | What it is |
 |---|---|
 | `data["daily"]` | One row per day: `steps`, `exercise_min`, `active_kcal`, `stand_hours`, `resting_hr`, `hrv`, `walking_hr`, `resp_rate`, `spo2`, `vo2max`, `wrist_temp`, `weight_kg`, `sleep_min`, `deep_min`, `rem_min`, `core_min`, `awake_min`, `bedtime_min`, `waketime_min`, `workout_min`, `bp_sys`, `bp_dia`, ... |
-| `data["sittings"]` | One row per blood pressure sitting: `ts`, `systolic`, `diastolic`, `pulse`, `tags`, `period` (morning/afternoon/evening), plus last night's sleep and that morning's HRV (`sleep_min`, `hrv`, ...), the day before's activity (`steps_prev`, `exercise_min_prev`, `stand_hours_prev`, ...) and `hours_since_dose`. |
+| `data["sittings"]` | One row per blood pressure sitting: `ts`, `systolic`, `diastolic`, `pulse`, `tags`, `period` (morning/afternoon/evening), plus last night's sleep and that morning's HRV (`sleep_min`, `hrv`, ...), the day before's activity (`steps_prev`, `exercise_min_prev`, `stand_hours_prev`, ...) `outdoor_temp` (°C) and `hours_since_dose`. |
 | `data["readings"]` | Every individual reading. |
 | `data["person"]` | `name`, `birth_year`, `sex`, `medications`. |
+| `data["labs"]` | Numbers typed in from test reports. Use `labs.results_for(data, "ldl")` or `labs.latest(data, "ldl")`. |
+| `data["checks"]` | Standing-up checks, oldest first (see `load_checks` in `standing.py`). |
+| `data["alerts"]` | The Watch's health alerts, oldest first: `{"type", "ts"}`. |
 | `data["today"]` | The most recent day with data. |
 
 Helpers in `analysis.py`:

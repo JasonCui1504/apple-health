@@ -5,7 +5,7 @@ These need the most data, because day-to-day blood pressure is noisy.
 
 from healthdash.analysis import (CONFIDENCE_TEXT, adjust_for_many_tests, compare_groups, confidence_label,
                                  hours_and_minutes, rank_correlation, with_sign)
-from healthdash.insights.common import comparison_chart, finding, not_enough_data
+from healthdash.insights.common import comparison_chart, finding, needs_setup, not_enough_data
 from healthdash.language import both, hours_and_minutes_chinese
 
 
@@ -116,6 +116,42 @@ def hrv_vs_bp(data):
     return split_in_half_and_compare(data, "hrv", describe_ms, words)
 
 
+def describe_temperature(celsius):
+    return both("{:.0f}°F".format(celsius * 9 / 5 + 32), "{:.0f}°C".format(celsius))
+
+
+def weather_vs_bp(data):
+    sittings = data["sittings"]
+    if not data["person"].get("city") and (len(sittings) == 0 or sittings["outdoor_temp"].notna().sum() == 0):
+        return needs_setup(both("Add the city in Profile, so the outdoor temperature can be looked up.",
+                                "在个人资料里填写所在城市，才能查询当地气温。"))
+    hint = both("Needs readings on days with a known outdoor temperature. Weather arrives a few days late.",
+                "需要在有气温记录的日子量血压。天气数据会晚几天到。")
+    if len(sittings) == 0:
+        return not_enough_data(0, hint)
+    temperatures = sittings["outdoor_temp"].dropna()
+    if len(temperatures) >= 30 and temperatures.quantile(0.95) - temperatures.quantile(0.05) < 8:
+        return not_enough_data(29, both("The weather has been too even so far. This needs both colder and warmer days.",
+                                        "目前气温变化太小。需要既有较冷也有较暖的日子。"))
+    words = {
+        "low": both("Days under {}", "低于{}的日子"),
+        "high": both("Days of {} or warmer", "{}或更暖的日子"),
+        "what": both("the outdoor temperature", "室外气温"),
+        "hint": hint,
+        "headline": both("On days colder than {cut}, your top number averaged {diff} mmHg {word}.",
+                         "气温低于{cut}的日子，高压平均{word} {diff} mmHg。"),
+    }
+    result = split_in_half_and_compare(data, "outdoor_temp", describe_temperature, words)
+    if result["status"] == "ready":
+        result["detail"] = both(
+            result["detail"]["en"] + " Uses the day's average temperature in the city. Across many studies the top number "
+            "rises about 1.4 mmHg for every 10°F colder. Anything else that changed with the seasons, such as a new "
+            "medication, can look like weather. Weather data by Open-Meteo.com.",
+            result["detail"]["zh"] + "使用所在城市当天的平均气温。综合多项研究，气温每下降10°C，高压约升高2.6 mmHg。"
+            "其他随季节变化的因素（比如换药）也可能看起来像是天气的影响。天气数据来自 Open-Meteo.com。")
+    return result
+
+
 def active_weeks_then_bp(data):
     """Exercise lowers blood pressure over weeks, so compare each week's steps with the NEXT week's BP."""
     sittings = data["sittings"]
@@ -169,6 +205,7 @@ SCAN = {
     "exercise_min_prev": both("Exercise minutes the day before", "前一天锻炼分钟数"),
     "active_kcal_prev": both("Active calories the day before", "前一天活动消耗"),
     "stand_hours_prev": both("Stand hours the day before", "前一天站立小时数"),
+    "outdoor_temp": both("Outdoor temperature that day", "当天室外气温"),
 }
 
 

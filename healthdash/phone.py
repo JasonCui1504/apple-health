@@ -33,6 +33,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from healthdash import db, settings
 from healthdash.ingest.blood_pressure import delete_phone_reading, save_phone_reading
 from healthdash.metrics import rebuild_daily
+from healthdash.standing import delete_check, save_check
 
 LABEL = "healthdash-phone-v1:"
 SECONDS_BETWEEN_CHECKS = 120
@@ -120,10 +121,15 @@ def save_message(person_id, message):
     """Do what one message from the phone says. Returns True if anything changed."""
     if message["type"] == "delete":
         return delete_phone_reading(person_id, str(message["id"]))
-    if message["type"] == "add":
+    if message["type"] == "delete_standing":
+        return delete_check(person_id, phone_id=str(message["id"]))
+    if message["type"] in ["add", "standing"]:
         when = datetime.fromisoformat(message["ts"]).replace(tzinfo=None)
         if when > datetime.now() + timedelta(days=2):   # 2 days: allows for any time zone
             raise ValueError("reading is dated in the future")
+        if message["type"] == "standing":   # the sitting reading also arrives by itself, as an "add"
+            return save_check(person_id, when, message["sit"], message.get("one"), message.get("three"),
+                              bool(message.get("dizzy")), phone_id=str(message["id"]))
         pulse = message.get("pulse")
         return save_phone_reading(person_id, str(message["id"]), when, float(message["sys"]), float(message["dia"]),
                                   float(pulse) if pulse else None)

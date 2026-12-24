@@ -52,6 +52,35 @@
   </section>
 </div>
 
+<section class="panel" id="standing" style="margin-top:18px">
+  <h2>Standing-up check</h2>
+  <p class="hint">Shows whether blood pressure drops too much on standing, which can cause dizziness and falls. Sit for 5 minutes and measure. Stand up with the cuff still on, then measure after 1 minute and again after 3. Have someone nearby, and sit down straight away if dizzy. Ask the doctor first if unsteady on their feet.</p>
+  <details {{ 'open' if typed }}><summary>Add a check</summary>
+  <form method="post" action="/p/{{ person.id }}/standing" style="margin-top:14px">
+    <div class="field" style="max-width:260px"><label for="s_when">Time of the sitting reading</label><input type="datetime-local" id="s_when" name="when" value="{{ typed.when or now }}" required></div>
+    <div class="stand-grid">
+      <span></span><span class="muted">Top</span><span class="muted">Bottom</span><span class="muted">Pulse</span>
+      {% for key, label in [('sit', 'Sitting'), ('one', 'Standing, 1 minute'), ('three', 'Standing, 3 minutes (optional)')] %}
+      <span>{{ label }}</span>
+      {% for part, name, low, high in [('sys', 'top', 50, 300), ('dia', 'bottom', 30, 200), ('pulse', 'pulse', 25, 250)] %}
+      <input type="number" name="{{ key }}_{{ part }}" min="{{ low }}" max="{{ high }}" value="{{ typed.get(key ~ '_' ~ part, '') }}" aria-label="{{ label }}: {{ name }}" inputmode="numeric" {{ 'required' if key == 'sit' and part != 'pulse' }}>
+      {% endfor %}{% endfor %}
+    </div>
+    <label class="check" style="margin:14px 0"><input type="checkbox" name="dizzy" value="1" {{ 'checked' if typed.dizzy }}>Felt dizzy or lightheaded on standing</label>
+    <button class="btn primary" type="submit">Save check</button>
+    <p class="hint" style="margin-top:10px">The sitting reading is added to the blood pressure log too. The standing ones never count in the averages.</p>
+  </form></details>
+  {% if checks %}
+  <div class="table-wrap" style="margin-top:14px"><table>
+    <thead><tr><th>When</th><th>Sitting</th><th>1 minute</th><th>3 minutes</th><th>Result</th><th></th></tr></thead>
+    <tbody>{% for c in checks[:20] %}
+      <tr><td>{{ c.ts.strftime('%b %-d, %Y · %-I:%M %p') }}</td><td><strong>{{ c.sitting }}</strong></td><td>{{ c.one or '–' }}</td><td>{{ c.three or '–' }}</td>
+      <td>{{ 'Big drop' if c.big_drop else ('No big drop' if c.one or c.three else 'Stopped') }}{{ ', dizzy' if c.dizzy }}</td>
+      <td><form method="post" action="/p/{{ person.id }}/standing/{{ c.id }}/delete" data-confirm="Delete this check?"><button class="btn link" type="submit">Delete</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table></div>{% endif %}
+</section>
+
 <section class="panel" id="log" style="margin-top:18px">
   <h2>Blood pressure log</h2>
   <p class="hint">{{ total }} reading{{ '' if total == 1 else 's' }} in total, newest first.{% if total > 200 %} The 200 most recent are listed.{% endif %}</p>

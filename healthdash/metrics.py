@@ -20,6 +20,7 @@ Three choices worth knowing about:
 import pandas as pd
 
 from healthdash import db
+from healthdash.standing import NOT_STANDING
 
 # Measurements that are added up over the day (and recorded by several devices).
 ADD_UP = ["steps", "distance_km", "flights", "active_kcal", "basal_kcal", "exercise_min"]
@@ -131,7 +132,7 @@ def workouts_per_day(person_id):
 def blood_pressure_per_day(person_id):
     table = db.query("""
         SELECT CAST(ts AS DATE) AS day, avg(systolic) AS bp_sys, avg(diastolic) AS bp_dia, count(*) AS bp_n
-        FROM bp_readings WHERE person_id = ? GROUP BY day""", [person_id])
+        FROM bp_readings WHERE person_id = ? AND """ + NOT_STANDING + " GROUP BY day", [person_id])
     return table.set_index("day")
 
 
@@ -211,7 +212,7 @@ def load_daily(person_id):
 
 
 def load_readings(person_id):
-    """All blood pressure readings for one person, oldest first."""
-    table = db.query("SELECT * FROM bp_readings WHERE person_id = ? ORDER BY ts", [person_id])
+    """All blood pressure readings for one person, oldest first (not the standing ones: see standing.py)."""
+    table = db.query("SELECT * FROM bp_readings WHERE person_id = ? AND " + NOT_STANDING + " ORDER BY ts", [person_id])
     table["ts"] = pd.to_datetime(table["ts"])
     return table

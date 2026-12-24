@@ -19,7 +19,8 @@ from healthdash.explanations import EXPLANATIONS
 from healthdash.goals import all_goal_results
 from healthdash.insights import CATEGORIES, run_all_insights
 from healthdash.language import both, bp_category_both, hours_and_minutes_chinese
-from healthdash.report import build_report, make_pdf
+from healthdash.report import make_pdf
+from healthdash.visit import full_report
 
 KM_TO_MILES = 0.621371
 KG_TO_LB = 2.20462
@@ -35,7 +36,7 @@ CHART_COLUMNS = {
 def build_payload(person_id, include_pdf=False):
     data = load_person_data(person_id)
     insights = run_all_insights(data)
-    report = build_report(data, insights)
+    report = full_report(data, insights)
 
     payload = {
         "version": 2,
@@ -56,8 +57,9 @@ def build_payload(person_id, include_pdf=False):
         "report": report,
     }
     if include_pdf:
-        # The published site can't make PDFs, so it gets a ready-made one.
+        # The published site can't make PDFs, so it gets ready-made ones.
         payload["report_pdf"] = base64.b64encode(make_pdf(report)).decode()
+        payload["summary_pdf"] = base64.b64encode(make_pdf(report, only_summary=True)).decode()
     return make_json_safe(payload)
 
 

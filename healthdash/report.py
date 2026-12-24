@@ -1,7 +1,7 @@
 """
 The doctor report.
 
-It always has the same eight sections, in the same order, with the same rows. A row
+It always has the same first eight sections, in the same order, with the same rows. A row
 with no data shows "–" instead of disappearing, so every report looks the same:
 
     Page 1   1. Home blood pressure          (fixed table: last 30 days vs last 90 days)
@@ -9,11 +9,15 @@ with no data shows "–" instead of disappearing, so every report looks the same
              3. Heart and fitness            4. Sleep and activity   (side by side)
     Page 2   5. Patterns to discuss          (at most 5, the clearest findings)
              6. Blood pressure month by month (the last 6 calendar months)
-             7. Everything checked           (every blood pressure and heart analysis, always all 14)
+             7. Everything checked           (every blood pressure and heart analysis, always all 15)
     Page 3+  8. Blood pressure log, last 30 days (every reading)
+    Last     9. Test results, medication dates, standing-up checks, Watch alerts (only if there are any)
 
 build_report(data, insights) collects the numbers (a plain dictionary).
 make_pdf(report) draws the PDF. The on-screen preview draws the same dictionary.
+
+In front of all that comes the one-page visit summary, if the report has one: report["summary"], made
+by visit.py. make_pdf(report, only_summary=True) draws just that page.
 
 The PDF has no creation date or random ID inside it, so the same data always produces
 exactly the same file.
@@ -21,6 +25,7 @@ exactly the same file.
 
 import io
 import json
+import re
 
 import pandas as pd
 from reportlab.graphics.shapes import Circle, Drawing, Line, String
@@ -29,10 +34,14 @@ from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
-from reportlab.platypus import (KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table,
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.platypus import (KeepInFrame, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table,
                                 TableStyle)
 
-from healthdash.analysis import bp_category, clock_time, hours_and_minutes, recent, sittings_in_last
+from healthdash import labs
+from healthdash.analysis import bp_category, clock_time, hours_and_minutes, recent, sittings_in_last, taking_on
+from healthdash.watch_alerts import ALERTS, by_type
 
 KG_TO_LB = 2.20462
 MISSING = "–"
@@ -50,16 +59,18 @@ def build_report(data, insights):
     person = data["person"]
     today = data["today"]
 
-    details = []
-    if person.get("birth_year"):
-        details.append("Born {} (age {})".format(person["birth_year"], today.year - person["birth_year"]))
-    if person.get("sex"):
-        details.append(person["sex"].capitalize())
     medications = []
     for medication in person.get("medications") or []:
+        if not taking_on(medication, today):
+            continue   # stopped ones are in section 9
         text = medication.get("name", "")
+        extra = []
         if medication.get("time"):
-            text = text + " (usually " + medication["time"] + ")"
+            extra.append("usually " + medication["time"])
+        if medication.get("start"):
+            extra.append("since " + short_date(pd.Timestamp(medication["start"])) + ", " + medication["start"][:4])
+        if extra:
+            text = text + " (" + ", ".join(extra) + ")"
         medications.append(text)
 
     start_30 = today - pd.Timedelta(days=29)
@@ -67,7 +78,7 @@ def build_report(data, insights):
     return {
         "title": "Home health summary: " + (person.get("name") or "Unnamed"),
         "name": person.get("name") or "Unnamed",
-        "details": " · ".join(details) if details else "Birth year and sex not recorded",
+        "details": person_details(person, today),
         "medications": ", ".join(medications) if medications else "None listed",
         "period": "Data through {}. Columns compare the last 30 days ({} – {}) with the last 90 days.".format(
             long_date(today), short_date(start_30), short_date(today)),
@@ -92,9 +103,78 @@ def build_report(data, insights):
             # The log gets its own page(s), so page 2 always holds the same three sections.
             {"title": "8. Blood pressure log, last 30 days", "kind": "table", "table": reading_log(data, start_30),
              "new_page": True, "is_log": True},
-        ],
+        ] + extra_sections(data, insights),
         "footer": "Summarized from an Apple Watch and a home blood pressure monitor. Shows patterns, not a diagnosis.",
     }
+
+
+def person_details(person, today):
+    details = []
+    if person.get("birth_year"):
+        details.append("Born {} (age {})".format(person["birth_year"], today.year - person["birth_year"]))
+    if person.get("sex"):
+        details.append(person["sex"].capitalize())
+    return " · ".join(details) if details else "Birth year and sex not recorded"
+
+
+def extra_sections(data, insights):
+    """Section 9 and up: test results, medication dates, checks, alerts, and what they show. Often empty."""
+    rows = []
+    for test, about in labs.LAB_TESTS.items():
+        results = labs.results_for(data, test)
+        if results:
+            last = results[-1]
+            before = MISSING
+            if len(results) > 1:
+                before = "{} ({})".format(results[-2]["text"], short_year_date(results[-2]["day"]))
+            converted = labs.standard_text(test, last["value"])
+            text = last["text"] if last["text"].endswith(labs.standard_unit(test)) else last["text"] + " = " + converted
+            rows.append([about["label"]["en"], text, short_year_date(last["day"]), before])
+    sections = []
+    if rows:
+        sections.append({"title": "Test results", "kind": "table", "table": {
+            "columns": ["Test", "Latest", "Date", "Before that"], "rows": rows, "widths": [0.3, 0.3, 0.14, 0.26]},
+            "note": "Typed in by hand from the lab's reports."})
+    medications = []
+    for medication in data["person"].get("medications") or []:
+        if medication.get("start") or medication.get("end"):
+            dates = [short_year_date(pd.Timestamp(medication[field])) if medication.get(field) else MISSING
+                     for field in ["start", "end"]]
+            medications.append([medication["name"]] + dates)
+    if medications:
+        sections.append({"title": "Medication dates", "kind": "table",
+                         "table": {"columns": ["Medication", "Started", "Stopped"], "rows": medications}})
+    if data["checks"]:
+        rows = []
+        for check in data["checks"][::-1][:10]:
+            drop = MISSING
+            if check["drop_top"] is not None:
+                drop = "{:.0f} / {:.0f}".format(max(check["drop_top"], 0), max(check["drop_bottom"], 0))
+            rows.append([short_year_date(check["ts"]), check["sitting"], check["one"] or MISSING, check["three"] or MISSING,
+                         drop, "Yes" if check["dizzy"] else "No"])
+        sections.append({"title": "Standing-up checks", "kind": "table", "table": {
+            "columns": ["Date", "Sitting", "Standing 1 min", "Standing 3 min", "Biggest drop", "Dizzy"], "rows": rows,
+            "widths": [0.2, 0.14, 0.18, 0.18, 0.18, 0.12]},
+            "note": "A drop of 20 or more (top) or 10 or more (bottom) is considered big. The latest 10 checks are listed."})
+    if data["alerts"]:
+        rows = []
+        for name, times in by_type(data["alerts"]):
+            rows.append([ALERTS[name]["en"], str(len(times)), ", ".join(short_year_date(time) for time in times[::-1][:6])])
+        sections.append({"title": "Apple Watch alerts", "kind": "table", "table": {
+            "columns": ["Alert", "Times", "Latest dates"], "rows": rows, "widths": [0.32, 0.1, 0.58]},
+            "note": "The Watch only records alerts that are switched on. They are not a diagnosis."})
+    findings = [insight["title"]["en"] + ": " + insight["headline"]["en"] for insight in insights
+                if insight["category"] in ["checks", "records"] and insight["status"] == "ready"]
+    if findings and sections:
+        sections.append({"title": "What these show", "kind": "list", "items": findings})
+    for number, section in enumerate(sections):
+        section["title"] = "{}. {}".format(9 + number, section["title"])
+        section["new_page"] = number == 0
+    return sections
+
+
+def short_year_date(day):
+    return day.strftime("%b %-d, %Y")
 
 
 def blood_pressure_table(data):
@@ -268,7 +348,7 @@ def months_table(data):
 
 
 def findings_table(insights):
-    """One row for every blood pressure, lifestyle-link and heart analysis (the same 14 rows every time)."""
+    """One row for every blood pressure, lifestyle-link and heart analysis (the same 15 rows every time)."""
     rows = []
     for insight in insights:
         if insight["category"] not in PATTERN_CATEGORIES:
@@ -282,7 +362,8 @@ def what_it_shows(insight):
     if insight["status"] == "ready":
         return insight["headline"]["en"]
     if insight["status"] == "needs_setup":
-        # Only medication timing can need setting up: it needs the usual time of each dose.
+        if insight["id"] == "weather_vs_bp":
+            return "Not checked: no city set for the weather."
         return "Not checked: no medication times recorded."
     # Still collecting data.
     unit = insight["unit"]["en"]
@@ -361,7 +442,12 @@ SMALL = ParagraphStyle("small", fontName="Helvetica", fontSize=9, leading=12, te
 HEADING = ParagraphStyle("heading", fontName="Helvetica-Bold", fontSize=11.5, leading=14, textColor=INK,
                          spaceBefore=12, spaceAfter=5)
 BODY = ParagraphStyle("body", fontName="Helvetica", fontSize=9, leading=12, textColor=INK, alignment=TA_LEFT)
+BIG = ParagraphStyle("big", fontName="Helvetica", fontSize=11, leading=30, textColor=INK, spaceAfter=4)
 CELL = ParagraphStyle("cell", fontName="Helvetica", fontSize=8.5, leading=10.5, textColor=INK)
+
+# The normal PDF fonts have no Chinese characters. This one does (it's for names, notes and questions).
+CHINESE_FONT = "STSong-Light"
+pdfmetrics.registerFont(UnicodeCIDFont(CHINESE_FONT))
 
 PAGE_WIDTH, PAGE_HEIGHT = letter
 MARGIN = 0.6 * inch
@@ -369,7 +455,7 @@ FRAME_PADDING = 6   # reportlab keeps 6 points of space inside the page margins
 CONTENT_WIDTH = PAGE_WIDTH - 2 * MARGIN - 2 * FRAME_PADDING
 
 
-def make_pdf(report):
+def make_pdf(report, only_summary=False):
     """Draw the report dictionary as a PDF. Returns the PDF file's bytes."""
     buffer = io.BytesIO()
     document = SimpleDocTemplate(
@@ -377,6 +463,39 @@ def make_pdf(report):
         bottomMargin=MARGIN + 18, invariant=1,       # invariant: no timestamps, so output is repeatable
         title=pdf_text(report["title"]), author="HealthDash", subject="Home health summary", creator="HealthDash")
 
+    story = []
+    if report.get("summary"):
+        story.append(draw_summary(report["summary"]))
+        if not only_summary:
+            story.append(PageBreak())
+    if not only_summary:
+        story.extend(draw_report(report))
+
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7.5)
+        canvas.setFillColor(GREY)
+        canvas.drawString(MARGIN, MARGIN - 4, pdf_text(report["name"] + " · Home health summary · Data through "
+                                                       + report["data_through"], escape=False))
+        canvas.drawRightString(PAGE_WIDTH - MARGIN, MARGIN - 4, "Page {}".format(doc.page))
+        canvas.drawString(MARGIN, MARGIN - 14, pdf_text(report["footer"], escape=False))
+        canvas.restoreState()
+
+    document.build(story, onFirstPage=footer, onLaterPages=footer)
+    return buffer.getvalue()
+
+
+def draw_summary(summary):
+    """The visit summary. Always exactly one page: if there's a lot in it, it's drawn a little smaller."""
+    parts = [Paragraph(pdf_text(summary["title"]), TITLE), Spacer(1, 4),
+             Paragraph(pdf_text(summary["details"]), SMALL), Paragraph(pdf_text(summary["period"]), SMALL)]
+    for section in summary["sections"]:
+        parts.extend(draw_section(section, CONTENT_WIDTH, keep_together=False))
+    height = PAGE_HEIGHT - 2 * MARGIN - 18 - 2 * FRAME_PADDING
+    return KeepInFrame(CONTENT_WIDTH, height - 2, parts, mode="shrink")
+
+
+def draw_report(report):
     story = [
         Paragraph(pdf_text(report["title"]), TITLE),
         Spacer(1, 4),
@@ -397,30 +516,22 @@ def make_pdf(report):
             continue
         story.extend(draw_section(section, CONTENT_WIDTH))
         index = index + 1
-
-    def footer(canvas, doc):
-        canvas.saveState()
-        canvas.setFont("Helvetica", 7.5)
-        canvas.setFillColor(GREY)
-        canvas.drawString(MARGIN, MARGIN - 4, pdf_text(report["name"] + " · Home health summary · Data through "
-                                                       + report["data_through"], escape=False))
-        canvas.drawRightString(PAGE_WIDTH - MARGIN, MARGIN - 4, "Page {}".format(doc.page))
-        canvas.drawString(MARGIN, MARGIN - 14, pdf_text(report["footer"], escape=False))
-        canvas.restoreState()
-
-    document.build(story, onFirstPage=footer, onLaterPages=footer)
-    return buffer.getvalue()
+    return story
 
 
 def draw_section(section, width, keep_together=True):
     parts = [Paragraph(pdf_text(section["title"]), HEADING), heading_rule(width)]
+    if section.get("big"):   # one number in large type, with a few words after it
+        parts.append(Paragraph('<font name="Helvetica-Bold" size="24">' + pdf_text(section["big"]) + "</font>&nbsp;&nbsp;"
+                               + pdf_text(section["big_text"]), BIG))
     if section["kind"] == "table":
         parts.append(draw_table(section["table"], width, is_log=section.get("is_log", False)))
     elif section["kind"] == "chart":
         parts.append(draw_chart(section["chart"], width))
     elif section["kind"] == "list":
-        for item in section["items"]:
-            parts.append(Paragraph("•&nbsp;&nbsp;" + pdf_text(item), BODY))
+        for number, item in enumerate(section["items"], start=1):
+            mark = "{}.".format(number) if section.get("numbered") else "•"
+            parts.append(Paragraph(mark + "&nbsp;&nbsp;" + pdf_text(item), BODY))
             parts.append(Spacer(1, 2))
     if section.get("note"):
         parts.append(Spacer(1, 4))
@@ -544,9 +655,11 @@ def pdf_text(text, escape=True):
     The built-in PDF fonts can't show a few special characters, so swap them for
     plain ones, and escape the characters that have a special meaning in Paragraphs.
     """
-    swaps = {"−": "-", "₂": "2", "≥": ">=", "≤": "<=", "’": "'", "‘": "'", "“": '"', "”": '"', "…": "..."}
+    swaps = {"−": "-", "₂": "2", "²": "2", "µ": "u", "≥": ">=", "≤": "<=", "’": "'", "‘": "'", "“": '"', "”": '"', "…": "...", "→": "to"}
     for fancy, plain in swaps.items():
         text = text.replace(fancy, plain)
     if not escape:
         return text
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return re.sub("[\u2e80-\u9fff\uff00-\uffef]+", lambda found: '<font name="{}">{}</font>'.format(
+        CHINESE_FONT, found.group(0)), text)
