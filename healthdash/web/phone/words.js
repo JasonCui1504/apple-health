@@ -47,19 +47,9 @@ self.WORDS = {
   err_store: ["This phone couldn't save it. Please close the app and try again.", "手机没有保存成功，请关掉重新打开再试。"],
 
   // after saving / the main screen
-  done_today: ["Done for today", "今天已完成"],
-  not_today: ["Not measured yet today", "今天还没量"],
   again: ["Record another reading", "再记一次"],
-  count_1: ["1 reading today. You can record as many as you like.", "今天记录了 1 次，可以记多次。"],
-  count_n: ["{n} readings today", "今天记录了 {n} 次"],
   record: ["Record blood pressure", "记录血压"],
-  streak_1: ["A good start. See you tomorrow!", "好的开始，明天见！"],
-  streak_n: ["{n} days in a row. Keep it up!", "已经连续 {n} 天，继续加油！"],
-  streak_week: ["{n} days in a row. That's wonderful!", "已经连续 {n} 天，太棒了！"],
-  streak_wait: ["{n} days in a row. Measure today to keep going.", "已经连续 {n} 天，今天也量一下吧。"],
-  streak_0: ["A few minutes a day helps you and your doctor.", "每天几分钟，对您和医生都很有帮助。"],
   last_week: ["Last 7 days", "最近7天"],
-  average: ["7-day average", "7天平均"],
   recent: ["Recent readings", "最近的记录"],
   today: ["Today", "今天"], yesterday: ["Yesterday", "昨天"],
   remove: ["Delete", "删除"],
@@ -95,19 +85,27 @@ self.WORDS = {
   check_past: ["Standing-up checks", "起身检查记录"],
   check_remove: ["Delete this check?", "要删除这次检查吗？"],
 
-  // what the numbers mean (same limits as the dashboard)
+  home_title: ["Blood pressure", "血压"],
+  at_time: ["Measured at", "测量时间"],
+  no_reading: ["No reading today", "今天还没有记录"],
+  stat_today: ["Readings today", "今日次数"],
+  stat_days: ["Days in a row", "连续天数"],
+  stat_average: ["7-day average", "7天平均"],
+
+  // what the numbers mean: the American Heart Association categories (same limits as the dashboard)
   good: ["Normal", "正常"],
-  elevated: ["Elevated", "偏高"],
-  warning: ["Stage 1 high", "1级高血压"],
-  serious: ["Stage 2 high", "2级高血压"],
-  critical: ["Very high", "严重偏高"],
-  low: ["Low", "偏低"],
-  say_good: ["A good reading.", "这次量得不错。"],
-  say_elevated: ["Slightly high. One reading doesn't say much; the trend matters more.", "稍微偏高。一次的结果说明不了什么，看长期变化更重要。"],
-  say_warning: ["A bit high. One reading doesn't say much; the trend matters more.", "有点偏高。一次的结果说明不了什么，看长期变化更重要。"],
-  say_serious: ["On the high side. Sit quietly for 5 minutes and measure again. If it's often this high, talk to your doctor.", "偏高。请安静坐5分钟再量一次。如果经常这么高，请告诉医生。"],
+  elevated: ["Elevated", "血压升高"],
+  warning: ["Stage 1 hypertension", "1级高血压"],
+  serious: ["Stage 2 hypertension", "2级高血压"],
+  critical: ["Severe hypertension", "重度高血压"],
+  low: ["Low", "低血压"],
+  scale_sys: ["Systolic (SYS)", "收缩压 · 高压 (SYS)"],
+  scale_dia: ["Diastolic (DIA)", "舒张压 · 低压 (DIA)"],
+  // the same, short, for the list
+  short_good: ["Normal", "正常"], short_elevated: ["Elevated", "升高"], short_warning: ["Stage 1", "1级"],
+  short_serious: ["Stage 2", "2级"], short_critical: ["Severe", "重度"], short_low: ["Low", "偏低"],
+  source: ["Categories: American Heart Association", "分级标准：美国心脏协会（AHA）"],
   say_critical: ["This is very high. Sit quietly for a few minutes and measure again. If it's still this high, call your doctor now. If you have chest pain, trouble breathing, weakness, numbness, back pain, or changes in vision or speech, call emergency services immediately.", "血压非常高。请安静坐几分钟再量一次。如果还是这么高，请马上联系医生。如果有胸痛、气短、无力、麻木、背痛、看东西或说话有问题，请立刻拨打急救电话。"],
-  say_low: ["On the low side. If you feel dizzy or unwell, sit down and tell your doctor.", "偏低。如果头晕或不舒服，请坐下休息，并告诉医生。"],
   medical: ["Not medical advice", "不构成医疗建议"],
 
   // settings
