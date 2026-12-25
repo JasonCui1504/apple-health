@@ -195,7 +195,8 @@ For a login in front of it as well, put the site behind Cloudflare Access (needs
 
 A small app for the parents' phones at `health.jascui.com/bp/`, in Chinese or English. It opens on a big number
 pad: type the numbers off the cuff (it moves to the next box by itself) and press Save. The date is always shown, and
-they can record as many readings a day as they like. It shows days in a row, sends
+they can record as many readings a day as they like. The main screen marks each number on a scale
+of the American Heart Association categories, with the 7-day average and days in a row. It sends
 a daily reminder, and sends a second one in the evening if they forgot. Nobody is reminded on a day they've already
 recorded in the app. Without internet, readings wait on the phone and go later.
 

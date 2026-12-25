@@ -393,7 +393,29 @@
     if (sys >= 120) return "elevated";
     return sys < 90 ? "low" : "good";
   }
-  const badge = (l) => h("span.badge." + l, null, t(l));
+  // A colored dot and the category's name, never the color alone.
+  const mark = (l, short) => h("span.mark", null, h("span.swatch." + l, { "aria-hidden": "true" }), t((short ? "short_" : "") + l));
+
+  // Where a number falls between the limits. Each zone: [where it ends, its color].
+  const SCALES = {
+    sys: { from: 80, zones: [[90, "low"], [120, "good"], [130, "elevated"], [140, "warning"], [180, "serious"], [200, "critical"]] },
+    dia: { from: 50, zones: [[80, "good"], [90, "warning"], [120, "serious"], [130, "critical"]] },
+  };
+  function scale(name, value) {
+    const { from, zones } = SCALES[name], wide = 100 / zones.length;
+    // Every zone is drawn equally wide, so the limits underneath have room.
+    const starts = [from, ...zones.map(([end]) => end)];
+    const place = (n) => {
+      const i = Math.max(0, zones.findIndex(([end]) => n < end)), over = n >= starts[zones.length];
+      const inside = over ? 1 : Math.max(0, (n - starts[i]) / (starts[i + 1] - starts[i]));
+      return Math.min(99, Math.max(1, ((over ? zones.length - 1 : i) + inside) * wide)) + "%";
+    };
+    const at = (node, left) => { node.style.left = left; return node; };
+    return h("div.scale", null,
+      h("div.scale-name", null, h("span", null, t("scale_" + name)), h("strong", null, String(value))),
+      h("div.track", { "aria-hidden": "true" }, h("div.zones", null, zones.map(([, color]) => h("span." + color))), at(h("span.pointer"), place(value))),
+      h("div.limits", { "aria-hidden": "true" }, zones.slice(0, -1).map(([end], i) => at(h("span", null, String(end)), (i + 1) * wide + "%"))));
+  }
 
   const topBar = (title, back) => h("header", null,
     back ? h("button.icon", { type: "button", "aria-label": t("back"), onclick: back }, "‹") : h("span.icon"),
@@ -418,7 +440,7 @@
     const days = [...new Set(list.map((r) => r.ts.slice(0, 10)))].sort().reverse().slice(0, 14);
     return days.map((day) => h("section.day", null, h("h3", null, dayTitle(day)),
       h("ul.list", null, list.filter((r) => r.ts.slice(0, 10) === day).reverse().map((r) => h("li", null,
-        h("span.time", null, r.ts.slice(11, 16)), h("strong", null, r.sys + "/" + r.dia), badge(level(r.sys, r.dia)),
+        h("span.time", null, r.ts.slice(11, 16)), h("strong", null, r.sys + "/" + r.dia), mark(level(r.sys, r.dia), true),
         r.id ? h("button.plain", { type: "button", onclick: () => remove(r) }, t("remove")) : h("span"))))));
   }
 
@@ -436,10 +458,8 @@
   function home(saved) {
     if (saved) justSaved = saved;
     if (justSaved && !state.readings.includes(justSaved)) justSaved = null;
-    const list = state.readings, days = streak(list);
+    const list = state.readings;
     const count = list.filter((r) => r.ts.slice(0, 10) === daysAgo(0)).length, doneToday = count > 0;
-    const cheer = !doneToday ? (days ? t("streak_wait", days) : t("streak_0"))
-      : days >= 7 ? t("streak_week", days) : days >= 2 ? t("streak_n", days) : t("streak_1");
 
     const week = [6, 5, 4, 3, 2, 1, 0].map((n) => {
       const day = daysAgo(n), done = list.some((r) => r.ts.slice(0, 10) === day);
@@ -448,21 +468,28 @@
     });
 
     const shown = justSaved || list.filter((r) => r.ts.slice(0, 10) === daysAgo(0)).pop();
-    const result = shown && h("section.card.result", { role: "status" },
-      h("div.reading", null, shown.sys + "/" + shown.dia), badge(level(shown.sys, shown.dia)),
-      h("p", null, t("say_" + level(shown.sys, shown.dia))));
-
+    const category = shown && level(shown.sys, shown.dia);
+    const result = shown ? h("section.card.result", { role: "status" },
+      h("div.reading", null, shown.sys + "/" + shown.dia, h("small", null, "mmHg")),
+      h("p.details", null, t("at_time") + " " + (shown.ts.slice(0, 10) === daysAgo(0) ? "" : fullDate(shown.ts.slice(0, 10)) + " ") + shown.ts.slice(11, 16)
+        + (shown.pulse ? " · " + t("pulse") + " " + shown.pulse : "")),
+      h("p.category", null, mark(category)),
+      scale("sys", shown.sys), scale("dia", shown.dia),
+      category === "critical" ? h("p.alert", { role: "alert" }, t("say_critical")) : null,
+      category === "low" ? null : h("p.small.center", null, t("source")))   // "Low" isn't one of the AHA's
+      : h("section.card.result", null, h("p.category", null, t("no_reading")));
     const recentWeek = list.filter((r) => r.ts.slice(0, 10) >= daysAgo(6));
     const mean = (k) => Math.round(recentWeek.reduce((sum, r) => sum + r[k], 0) / recentWeek.length);
     const waiting = state.queue.length > 0;
     const button = h("button.big" + (doneToday ? ".second" : ""), { type: "button", onclick: startRecord }, t(doneToday ? "again" : "record"));
-    const counted = doneToday ? h("p.small.center", null, count === 1 ? t("count_1") : t("count_n", count)) : null;
 
-    show("home", topBar(t(doneToday ? "done_today" : "not_today")), h("p.today-date", null, fullDate(daysAgo(0))),
-      result, h("section.card", null, h("p.cheer", null, cheer), h("ul.week", { "aria-label": t("last_week") }, week)), button, counted,
+    show("home", topBar(t("home_title")), h("p.today-date", null, fullDate(daysAgo(0))),
+      result, h("section.card", null,
+        h("dl.stats", null, [["stat_today", count], ["stat_days", streak(list)], ["stat_average", recentWeek.length ? mean("sys") + "/" + mean("dia") : "–"]]
+          .map(([name, value]) => h("div", null, h("dt", null, t(name)), h("dd", null, String(value))))),
+        h("ul.week", { "aria-label": t("last_week") }, week)), button,
       justSaved || waiting ? h("p.sent", { role: "status" }, !waiting ? "✓ " + t("sent") : t(trouble ? "trouble" : "waiting")) : null,
       h("button.plain", { type: "button", onclick: startCheck }, t("check_title")),
-      recentWeek.length > 1 ? h("section.card.average", null, h("span", null, t("average")), h("strong", null, mean("sys") + "/" + mean("dia"))) : null,
       list.length ? h("h2", null, t("recent")) : null,
       history(list), pastChecks(),
       h("p.small", null, t("medical")));
