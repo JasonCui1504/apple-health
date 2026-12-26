@@ -2,7 +2,7 @@
 importScripts("/bp/words.js", "/bp/store.js");
 const CACHE = "bp-app";
 const FILES = ["/bp/", "/bp/phone.css", "/bp/words.js", "/bp/store.js", "/bp/phone.js", "/bp/manifest.json",
-  "/static/favicon.svg", "/static/apple-touch-icon.png"];
+  "/bp/icon-180.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" }))))
@@ -35,7 +35,7 @@ self.addEventListener("push", (e) => e.waitUntil((async () => {
   const test = message.kind === "test";
   const title = self.say(lang, test ? "push_test" : message.kind === "again" ? "push_again" : "push_first");
   const body = test ? self.say(lang, "push_test_body") : days >= 2 ? self.say(lang, "push_streak", days) : self.say(lang, "push_body");
-  await self.registration.showNotification(title, { body, lang: lang === "zh" ? "zh-CN" : "en", tag: "bp-reminder", renotify: true, icon: "/static/icon-512.png" });
+  await self.registration.showNotification(title, { body, lang: lang === "zh" ? "zh-CN" : "en", tag: "bp-reminder", renotify: true, icon: "/bp/icon-512.png" });
   if (!test && navigator.setAppBadge) await navigator.setAppBadge(1).catch(() => {});
 })()));
 

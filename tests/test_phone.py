@@ -304,3 +304,14 @@ def test_database_values_pasted_in_different_ways(website, url, token, problem):
             assert problem in phone.STATUS["problem"]
     finally:
         process.kill()
+
+
+def test_the_phone_app_has_its_own_icon():
+    """Every icon it names exists, and none is the dashboard's."""
+    from healthdash import publish
+    folder = publish.PHONE
+    text = "".join((folder / name).read_text() for name in ["index.html", "manifest.json", "sw.js"])
+    icons = set(re.findall(r"/[a-z]+/[a-z0-9-]+\.(?:png|svg)", text))
+    assert icons == {"/bp/icon-180.png", "/bp/icon-512.png"}
+    for icon in icons:
+        assert (folder / icon.split("/")[-1]).read_bytes() != (publish.STATIC / "icon-512.png").read_bytes()
