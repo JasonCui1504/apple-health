@@ -25,7 +25,7 @@
 <div class="two-col">
   <section class="panel">
     <h2>Who gets published</h2>
-    <p class="hint">Only people with a passphrase are published. Each sees only their own dashboard.</p>
+    <p class="hint">Only people with a passphrase are published. Each sees only their own dashboard, plus any you link below.</p>
     <table><tbody>
       {% for s in status %}
       <tr><td>{{ s.name }}</td><td>{% if s.problem %}<span class="muted">▲ {{ s.problem }}</span> <a href="/p/{{ s.id }}/profile">Set one</a>{% else %}<span style="color:var(--good-text)">● Ready</span>{% endif %}</td></tr>
@@ -48,6 +48,22 @@
     </form>
   </section>
 </div>
+{% set ready = status|rejectattr('problem')|list %}
+<section class="panel" id="links" style="margin-top:18px">
+  <h2>Linked accounts</h2>
+  <p class="hint">On the website, one passphrase can open several dashboards, with a menu to switch between them. Tick whose dashboards each person can also open. They can look at everything there (readings, test results, doctor report) but not change anything.</p>
+  {% if ready|length < 2 %}<p class="muted">Needs at least two people with a passphrase.</p>{% else %}
+  <form method="post" action="/publish/links">
+    <table><tbody>
+      {% for s in ready %}
+      <tr><td>{{ s.name }} can also open</td><td><div class="link-choices">{% for other in ready if other.id != s.id %}<label class="check"><input type="checkbox" name="link" value="{{ s.id }}-{{ other.id }}" {{ 'checked' if other.id in s.linked }}> {{ other.name }}</label>{% endfor %}</div></td></tr>
+      {% endfor %}
+    </tbody></table>
+    <div style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap"><button class="btn" type="submit">Save links</button>
+      <button class="btn" type="submit" name="everyone" value="1">Link everyone with everyone</button></div>
+    <p class="hint" style="margin-top:12px">Links reach the website with the next Build and deploy{% if settings.auto_publish %} (done for you within a minute){% endif %}. Removing one works the same way.</p>
+  </form>{% endif %}
+</section>
 <section class="panel" id="phone" style="margin-top:18px">
   {% set phone_link = (settings.site_url or 'https://health.jascui.com').rstrip('/') ~ '/bp/' %}
   <h2>Phone app</h2>

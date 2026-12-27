@@ -167,9 +167,10 @@
       for (const blob of blobs) {
         let payload;
         try { payload = await openBlob(blob, pass); } catch (e) { continue; }
-        if (!payload.phone) return "pass_old";
-        state.token = payload.phone.token;
-        state.key = payload.phone.key;
+        const phone = blob.own && (await openBlob(blob.own, pass)).phone;
+        if (!phone) return "pass_old";
+        state.token = phone.token;
+        state.key = phone.key;
         state.device = newId();
         // Start with what's already known, so days in a row carry over.
         state.readings = payload.bp_sessions.slice(-200).map((s) => ({ id: null, ts: s.ts, sys: s.sys, dia: s.dia, pulse: s.pulse }));

@@ -85,8 +85,9 @@ def test_the_phone_app_is_only_published_when_switched_on(home):
     build_site()
     keys = phone.keys_for(db.get_person_by_name("Dad"))
     name = json.loads((site / "data/manifest.json").read_text())["files"][0]
-    payload = decrypt(json.loads((site / "data" / name).read_text()), PASSPHRASE)
-    assert payload["phone"] == {"token": keys["token"], "key": keys["key"]}
+    blob = json.loads((site / "data" / name).read_text())
+    assert "phone" not in decrypt(blob, PASSPHRASE)   # that part can be opened by linked people too
+    assert decrypt(blob["own"], PASSPHRASE)["phone"] == {"token": keys["token"], "key": keys["key"]}
     assert keys["mailbox"] in (site / "api/_people.js").read_text()   # Dad only: Mom has no passphrase
     assert len(re.findall("[0-9a-f]{64}", (site / "api/_people.js").read_text())) == 1
     for file in site.rglob("*"):   # the keys themselves are never in the open
@@ -304,3 +305,14 @@ def test_database_values_pasted_in_different_ways(website, url, token, problem):
             assert problem in phone.STATUS["problem"]
     finally:
         process.kill()
+
+
+def test_the_phone_app_has_its_own_icon():
+    """Every icon it names exists, and none is the dashboard's."""
+    from healthdash import publish
+    folder = publish.PHONE
+    text = "".join((folder / name).read_text() for name in ["index.html", "manifest.json", "sw.js"])
+    icons = set(re.findall(r"/[a-z]+/[a-z0-9-]+\.(?:png|svg)", text))
+    assert icons == {"/bp/icon-180.png", "/bp/icon-512.png"}
+    for icon in icons:
+        assert (folder / icon.split("/")[-1]).read_bytes() != (publish.STATIC / "icon-512.png").read_bytes()

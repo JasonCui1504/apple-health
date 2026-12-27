@@ -638,7 +638,7 @@ def delete_person(person_id: int, confirm: str = Form("")):
 def publish_page(request: Request, check=None):
     status = []
     for person in db.get_people():
-        status.append({"name": person["name"], "id": person["id"],
+        status.append({"name": person["name"], "id": person["id"], "linked": person["linked"],
                        "problem": publish.passphrase_problem(person.get("publish_passphrase"))})
     last = PUBLISH_LOG[-1] if PUBLISH_LOG else None
     manifest = config.site_dir() / "data" / "manifest.json"
@@ -708,6 +708,24 @@ def save_publish_settings(auto_publish: str = Form(""), deploy_command: str = Fo
     return go_to("/publish")
 
 
+def save_links(link: list[str] = Form(default=[]), everyone: str = Form("")):
+    """Who may open whose dashboard. Each ticked box arrives as "1-2": person 1 may also open person 2's."""
+    shown = [person for person in db.get_people() if not publish.passphrase_problem(person.get("publish_passphrase"))]
+    changed = False
+    for person in shown:
+        # Keep links to people who aren't on the website right now: their boxes weren't on the page.
+        linked = [other_id for other_id in person["linked"] if other_id not in [other["id"] for other in shown]]
+        for other in shown:
+            if other["id"] != person["id"] and (everyone or "{}-{}".format(person["id"], other["id"]) in link):
+                linked.append(other["id"])
+        if sorted(linked) != sorted(person["linked"]):
+            db.update_person(person["id"], linked=sorted(linked))
+            changed = True
+    if changed and shown:
+        after_data_changes(shown[0]["id"])
+    return go_to("/publish#links")
+
+
 # ---------------------------------------------------------------------------------
 # Which function answers which address.
 #   (method, address, function, kind of answer)
@@ -746,6 +764,7 @@ ROUTES = [
     ("GET", "/api/publish", publish_progress, None),
     ("POST", "/publish/settings", save_publish_settings, None),
     ("POST", "/publish/check", check_passphrase, PAGE),
+    ("POST", "/publish/links", save_links, None),
 ]
 
 

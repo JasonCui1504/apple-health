@@ -397,3 +397,26 @@ html:lang(zh-CN) body { font-family: "PingFang SC", "Hiragino Sans GB", "Microso
 .stand-grid .muted { font-size: 13px; }
 .dose-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px; gap: 12px; align-items: center; margin-bottom: 10px; }
 .dose-row label { margin: 0; overflow-wrap: anywhere; }
+
+/* ---- account menu (published site) ------------------------------------------------------- */
+.accounts { position: relative; min-width: 0; }
+.accounts summary {
+  list-style: none; cursor: pointer; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; font-weight: 600;
+  max-width: 52vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.accounts summary::-webkit-details-marker { display: none; }
+.accounts summary::after { content: "▾"; margin-left: 8px; color: var(--faint); }
+.accounts summary:hover, .accounts summary:focus-visible { border-color: var(--accent-bright); }
+.account-list {
+  position: absolute; z-index: 40; top: calc(100% + 8px); left: 0; width: min(300px, calc(100vw - 48px)); padding: 6px;
+  background: var(--lift); border: 1px solid var(--baseline); border-radius: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+}
+.account-row { display: flex; align-items: center; }
+.account-list button { min-height: 44px; border: 0; border-radius: 9px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.account-list button:hover, .account-list button:focus-visible { background: var(--line); }
+.account-pick { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: center; padding: 0 10px; overflow-wrap: anywhere; }
+.account-pick.on { font-weight: 600; }
+.account-tick { flex: none; width: 16px; color: var(--accent-bright); }
+.account-note, .account-list .account-out { padding: 0 10px; font-size: 13px; color: var(--faint); }
+.account-list .account-add { width: 100%; margin-top: 6px; padding: 0 10px 0 34px; color: var(--accent-bright); }
+.link-choices { display: flex; gap: 8px 20px; flex-wrap: wrap; }

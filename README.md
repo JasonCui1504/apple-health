@@ -180,6 +180,13 @@ The site sends `noindex`, `no-store` and a strict Content-Security-Policy (`verc
 Cloudflare Pages/Netlify). The site lists no names: whichever dashboard the passphrase opens is the one shown.
 *Remember on this device* stores the passphrase in that browser only.
 
+**Several accounts:** once a dashboard is open, the name at the top is a menu: switch between people, *Add another
+account* (another passphrase), or sign out of one. *Lock* signs the device out of all of them.
+
+**Linked accounts:** in *Publish → Linked accounts*, tick whose dashboards each person can also open. Their own
+passphrase then opens those too, after the next Build and deploy. Links are view-only and go one step: if A can open B's
+and B can open C's, A can't open C's. Unticking one takes effect with the next deploy.
+
 **If a passphrase doesn't work on the site:** use *Publish → Test a passphrase*. It says whether the passphrase
 is a typo, or right but newer than the site (then Build and deploy again). *Profile → Show* reveals the saved one.
 
