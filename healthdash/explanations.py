@@ -23,9 +23,9 @@ EXPLANATIONS = {
         "no blood pressure taken) are left out instead of counted as misses.",
         "每个每日目标在多少天里达成了。没有数据的日子（没戴手表、没量血压）不计入，也不算没达成。"),
     "section_trends": both(
-        "How things have moved over time. Use the buttons to look at the last 30 days, 90 days, year, "
-        "or everything. Hover over (or tap) a chart to see the exact numbers for a day.",
-        "各项指标随时间的变化。用按钮切换最近30天、90天、一年或全部。"
+        "How things have moved over time. Use the buttons to look at the last 30 days, 90 days, 6 months, "
+        "year, everything, or any dates you choose. Your choice is remembered on this device. Hover over (or tap) a chart to see the exact numbers for a day.",
+        "各项指标随时间的变化。用按钮切换最近30天、90天、半年、一年、全部，或自己选择日期。这台设备会记住您的选择。"
         "把鼠标放在图上（手机上点一下）可以看到某一天的具体数字。"),
     "section_insights": both(
         "Findings worked out from your own data. Each one waits until there's enough data to say "
@@ -120,8 +120,8 @@ EXPLANATIONS = {
         "每晚睡眠的小时数，按阶段分开。深度睡眠帮助身体恢复；快速眼动睡眠是做梦最多的阶段；"
         "核心睡眠（浅睡）是其余部分。参考线标出7小时。"),
     "chart_steps": both(
-        "Steps each day (or the daily average per week for long time ranges).",
-        "每天的步数（时间范围较长时显示每周的日平均）。"),
+        "Steps each day (or the daily average per week or month for long time ranges).",
+        "每天的步数（时间范围较长时显示每周或每月的日平均）。"),
 
     # ---- Insights ---------------------------------------------------------------------
     "confidence_clear": both(
