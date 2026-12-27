@@ -135,11 +135,26 @@
   }
 
   // ---------------------------------------------------------------------------------
+  // The website can switch between people, so only the newest mount is drawn again when the window changes.
+  let redraw = null;
+  function listenOnce() {
+    let timer;
+    setUpHelpBubbles();
+    window.addEventListener("hashchange", () => { if (redraw) redraw(); });
+    window.addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(() => { if (redraw) redraw(); }, 150); });
+  }
+  function unmount() {
+    redraw = null;
+    hideBubble();
+    document.body.classList.remove("report-mode");
+  }
+
+  let listening = false;
   function mount(root, payload, opts) {
     opts = Object.assign({ mode: "local" }, opts);
     EXPLANATIONS = payload.explanations || {};
     setLanguage(LANG);
-    setUpHelpBubbles();
+    if (!listening) { listening = true; listenOnce(); }
     const span = (p0) => (p0.first_day ? (parseDay(p0.asof) - parseDay(p0.first_day)) / DAY : 0);
     const state = { range: span(payload) <= 35 ? 30 : 90, goalRange: "30" };
     const render = () => {
@@ -152,9 +167,7 @@
       else dashboard(root, payload, opts, state, render);
       if (window.HealthSite) window.HealthSite.translate();   // the published site's own buttons
     };
-    window.addEventListener("hashchange", render);
-    let timer;
-    window.addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(render, 150); });
+    redraw = render;
     render();
   }
 
@@ -689,5 +702,5 @@
     });
   }
 
-  window.HealthApp = { mount, t: (en, zh) => t(en, zh), language: () => LANG };
+  window.HealthApp = { mount, unmount, t: (en, zh) => t(en, zh), language: () => LANG };
 })();

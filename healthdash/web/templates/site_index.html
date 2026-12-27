@@ -17,6 +17,7 @@
 </head>
 <body>
   <header class="site-header no-print"><div class="inner">
+    <details class="accounts" id="accounts" hidden><summary id="account-name"></summary><div class="account-list" id="account-list"></div></details>
     <div class="header-right"><button class="btn small" id="lock" type="button" hidden>Lock · 锁定</button></div>
   </div></header>
   <main>
@@ -29,6 +30,7 @@
           <div class="field"><label for="pass">Passphrase · <span lang="zh-CN">密码</span></label><input type="password" id="pass" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required autofocus></div>
           <label class="check" style="margin-bottom:12px"><input type="checkbox" id="remember"> Remember on this device · <span lang="zh-CN">在这台设备上记住</span></label>
           <button class="btn primary" type="submit" id="open-btn">Open · 打开</button>
+          <button class="btn" type="button" id="cancel-add" hidden></button>
           <div class="unlock-err" id="err" role="alert"></div>
         </form>
       </section>

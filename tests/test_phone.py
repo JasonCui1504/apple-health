@@ -85,8 +85,9 @@ def test_the_phone_app_is_only_published_when_switched_on(home):
     build_site()
     keys = phone.keys_for(db.get_person_by_name("Dad"))
     name = json.loads((site / "data/manifest.json").read_text())["files"][0]
-    payload = decrypt(json.loads((site / "data" / name).read_text()), PASSPHRASE)
-    assert payload["phone"] == {"token": keys["token"], "key": keys["key"]}
+    blob = json.loads((site / "data" / name).read_text())
+    assert "phone" not in decrypt(blob, PASSPHRASE)   # that part can be opened by linked people too
+    assert decrypt(blob["own"], PASSPHRASE)["phone"] == {"token": keys["token"], "key": keys["key"]}
     assert keys["mailbox"] in (site / "api/_people.js").read_text()   # Dad only: Mom has no passphrase
     assert len(re.findall("[0-9a-f]{64}", (site / "api/_people.js").read_text())) == 1
     for file in site.rglob("*"):   # the keys themselves are never in the open

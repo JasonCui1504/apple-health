@@ -60,6 +60,8 @@ ALTER TABLE people ADD COLUMN IF NOT EXISTS latitude DOUBLE;
 ALTER TABLE people ADD COLUMN IF NOT EXISTS longitude DOUBLE;
 -- For the doctor's visit: dates, questions, missed doses (see visit.py).
 ALTER TABLE people ADD COLUMN IF NOT EXISTS visit VARCHAR;
+-- Whose dashboards this person's passphrase also opens on the website: a list of ids like [2, 3].
+ALTER TABLE people ADD COLUMN IF NOT EXISTS linked VARCHAR;
 
 -- Every number Apple Health recorded: heart rate, steps, HRV, ...
 -- "type" is our short name (see ingest/apple_types.py). Types we don't use yet
@@ -290,13 +292,13 @@ def update_person(person_id, **changes):
     Only the details you name are changed.
     """
     allowed = ["name", "birth_year", "sex", "medications", "inbox_dir", "publish_passphrase", "goals",
-               "phone_secret", "health_facts", "city", "latitude", "longitude", "visit"]
+               "phone_secret", "health_facts", "city", "latitude", "longitude", "visit", "linked"]
     for field_name, value in changes.items():
         if field_name not in allowed:
             raise ValueError("Unknown person field: " + field_name)
         if field_name == "medications":
             value = json.dumps(value or [])
-        if field_name in ["goals", "health_facts", "visit"] and value is not None:
+        if field_name in ["goals", "health_facts", "visit", "linked"] and value is not None:
             value = json.dumps(value)
         # Safe to put field_name in the SQL: it was checked against the allowed list.
         execute("UPDATE people SET " + field_name + " = ? WHERE id = ?", [value, person_id])
@@ -325,6 +327,7 @@ def _clean_person(row):
             person["goals"] = json.loads(person["goals"])
         except json.JSONDecodeError:
             person["goals"] = None
+    person["linked"] = json.loads(person.get("linked") or "[]")
     for field_name in ["health_facts", "visit"]:
         try:
             person[field_name] = json.loads(person.get(field_name) or "{}")

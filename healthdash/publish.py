@@ -78,9 +78,9 @@ def to_text(raw_bytes):
     return base64.b64encode(raw_bytes).decode()
 
 
-def encrypt(payload, passphrase):
+def encrypt(payload, passphrase, salt=None):
     """Lock a dictionary with a passphrase. Returns a dictionary that's safe to publish."""
-    salt = os.urandom(16)
+    salt = salt or os.urandom(16)
     iv = os.urandom(12)
     compressed = gzip.compress(json.dumps(payload, separators=(",", ":")).encode("utf-8"), mtime=0)
     locked = AESGCM(make_key(passphrase, salt)).encrypt(iv, compressed, LABEL)
@@ -95,6 +95,25 @@ def decrypt(blob, passphrase):
     locked = base64.b64decode(blob["ct"])
     compressed = AESGCM(make_key(passphrase, salt)).decrypt(iv, locked, blob["aad"].encode())
     return json.loads(gzip.decompress(compressed))
+
+
+# Linked accounts
+#
+# A person's file has two locked parts, both opened by their passphrase:
+#   the dashboard itself
+#   "own": what's only for them: the keys for their phone app, and their links. A link is
+#          the file name and key of someone else's dashboard.
+# The two parts have different keys, and a link only holds the dashboard's. So a linked person
+# can look, but can't record readings in the other's name, or follow the other's links further.
+# The salts are new in every build, so removing a link takes effect with the next deploy.
+
+def links_of(person, files):
+    """files: {person id: {"name", "file", "key"}} for everyone on the website."""
+    links = []
+    for other_id in person["linked"]:
+        if other_id in files and other_id != person["id"]:
+            links.append({"id": other_id, **files[other_id]})
+    return links
 
 
 def build_site(out=None):
@@ -113,24 +132,32 @@ def build_site(out=None):
     mailboxes = []
     published = []
     skipped = []
-    files = []
+    files = {}
+    salts = {}
+    for person in db.get_people():   # first everyone's file name and key, because links need them
+        passphrase = person.get("publish_passphrase")
+        if not passphrase_problem(passphrase):
+            salts[person["id"]] = os.urandom(16)
+            files[person["id"]] = {"name": person["name"],
+                                   "file": secrets.token_hex(8) + ".json",   # random, so file names reveal nothing
+                                   "key": to_text(make_key(passphrase, salts[person["id"]]))}
     for person in db.get_people():
         problem = passphrase_problem(person.get("publish_passphrase"))
         if problem:
             skipped.append({"name": person["name"], "reason": problem})
             continue
         payload = build_payload(person["id"], include_pdf=True)
+        own = {"links": links_of(person, files)}
         if with_phone:
             keys = phone.keys_for(person)
-            payload["phone"] = {"token": keys["token"], "key": keys["key"]}
+            own["phone"] = {"token": keys["token"], "key": keys["key"]}
             mailboxes.append(keys["mailbox"])
-        blob = encrypt(payload, person["publish_passphrase"])
-        filename = secrets.token_hex(8) + ".json"   # random, so file names reveal nothing
-        (building / "data" / filename).write_text(json.dumps(blob))
-        files.append(filename)
+        blob = encrypt(payload, person["publish_passphrase"], salts[person["id"]])
+        blob["own"] = encrypt(own, person["publish_passphrase"])
+        (building / "data" / files[person["id"]]["file"]).write_text(json.dumps(blob))
         published.append(person["name"])
 
-    (building / "data" / "manifest.json").write_text(json.dumps({"files": files}))
+    (building / "data" / "manifest.json").write_text(json.dumps({"files": [entry["file"] for entry in files.values()]}))
     (building / "robots.txt").write_text("User-agent: *\nDisallow: /\n")
 
     # The same headers, in the formats Vercel and Netlify/Cloudflare expect.
@@ -171,7 +198,7 @@ def build_site(out=None):
 # ---------------------------------------------------------------------------------
 WHAT_CHANGED = {
     "data": "new or changed readings, test results or health data",
-    "people": "a change to a profile, goal or passphrase",
+    "people": "a change to a profile, goal, passphrase or linked account",
     "settings": "the phone app was switched on or off",
     "code": "a new version of HealthDash",
 }
@@ -201,7 +228,7 @@ def website_fingerprint():
         if passphrase_problem(person.get("publish_passphrase")):
             continue
         people.append([person[field] for field in ["id", "name", "birth_year", "sex", "medications", "goals",
-                                                   "publish_passphrase", "health_facts", "city", "visit"]])
+                                                   "publish_passphrase", "health_facts", "city", "visit", "linked"]])
         # bit_xor(hash(...)) boils all the readings down to one number that changes if any of them does.
         data.append([
             db.query_value("SELECT count(*) FROM bp_readings WHERE person_id = ?", [person["id"]]),

@@ -254,3 +254,61 @@ def test_update_needed_marker(home):
     web.publish_and_deploy()                                 # making the phone's keys isn't a change
     assert changes() == ""
     web.PUBLISH_LOG.clear()
+
+
+def test_linked_accounts(home, tmp_path):
+    import base64
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from healthdash import publish, settings
+
+    settings.save({"phone_app": True})
+    words = {"Jason": "jason has a long passphrase", "Dad": "dad has a long passphrase", "Mom": "mom has a long passphrase"}
+    ids = {name: db.add_person(name, publish_passphrase=words[name]) for name in words}
+    hidden = db.add_person("Hidden")                                     # not on the website
+    db.update_person(ids["Jason"], linked=[hidden])
+    client = TestClient(create_app(watch_inboxes=False))
+    before = publish.website_fingerprint()["people"]
+    # Jason -> Dad -> Mom
+    client.post("/publish/links", data={"link": ["{}-{}".format(ids["Jason"], ids["Dad"]), "{}-{}".format(ids["Dad"], ids["Mom"])]})
+    assert db.get_person(ids["Jason"])["linked"] == sorted([hidden, ids["Dad"]])
+    assert db.get_person(ids["Mom"])["linked"] == []
+    assert publish.website_fingerprint()["people"] != before             # so "Update needed" shows
+    page = client.get("/publish").text
+    assert page.count('name="link"') == 6 and page.count("checked> ") >= 2
+
+    def open_site():
+        build_site(tmp_path / "site")
+        blobs = {}
+        for file in json.loads((tmp_path / "site/data/manifest.json").read_text())["files"]:
+            blobs[file] = json.loads((tmp_path / "site/data" / file).read_text())
+        links = {}
+        for name in words:
+            for blob in blobs.values():
+                try:
+                    links[name] = decrypt(blob["own"], words[name])["links"]
+                except Exception:
+                    continue
+        return blobs, links
+
+    def opens(blob, key):
+        try:
+            AESGCM(base64.b64decode(key)).decrypt(base64.b64decode(blob["iv"]), base64.b64decode(blob["ct"]), blob["aad"].encode())
+            return True
+        except Exception:
+            return False
+
+    blobs, links = open_site()
+    assert [link["name"] for link in links["Jason"]] == ["Dad"] and links["Mom"] == []
+    link = links["Jason"][0]
+    assert opens(blobs[link["file"]], link["key"])                       # Jason can read Dad's dashboard...
+    assert [opens(blob, link["key"]) for blob in blobs.values()].count(True) == 1
+    assert not opens(blobs[link["file"]]["own"], link["key"])            # ...but not his phone keys or his links
+    old_key = link["key"]
+
+    client.post("/publish/links", data={})                               # untick everything
+    blobs, links = open_site()
+    assert links == {"Jason": [], "Dad": [], "Mom": []}
+    assert not any(opens(blob, old_key) for blob in blobs.values())      # the old link opens nothing now
+    client.post("/publish/links", data={"everyone": "1"})
+    blobs, links = open_site()
+    assert [len(links[name]) for name in words] == [2, 2, 2]
