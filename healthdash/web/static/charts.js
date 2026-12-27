@@ -45,8 +45,10 @@
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const monthName = (d) => say(MONTHS[d.getMonth()], d.getMonth() + 1 + "月");
   const fmtDay = (d) => say(MONTHS[d.getMonth()] + " " + d.getDate(), d.getMonth() + 1 + "月" + d.getDate() + "日");
-  const fmtDayLong = (d) => say(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()] + " " + fmtDay(d),
-    fmtDay(d) + " 周" + "日一二三四五六"[d.getDay()]);
+  // With the year, unless it's this year.
+  const fmtDayYear = (d) => (d.getFullYear() === new Date().getFullYear() ? fmtDay(d) : say(fmtDay(d) + ", " + d.getFullYear(), d.getFullYear() + "年" + fmtDay(d)));
+  const fmtDayLong = (d) => say(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()] + " " + fmtDayYear(d),
+    fmtDayYear(d) + " 周" + "日一二三四五六"[d.getDay()]);
   // Rough text width in pixels: Chinese characters are about twice as wide as English letters.
   const textWidth = (text, perLetter) => { let w = 0; for (const ch of String(text)) w += ch.charCodeAt(0) > 0x2e80 ? perLetter * 1.9 : perLetter; return w; };
 
@@ -54,7 +56,10 @@
     const days = (t1 - t0) / 864e5, maxTicks = Math.max(2, Math.floor(width / 80));
     const ticks = [];
     const start = new Date(t0);
-    if (days > 120) {
+    if (days > 365 * 2) {   // several years: one label per year
+      const every = Math.ceil(days / 365 / maxTicks);
+      for (let year = start.getFullYear() + 1; +new Date(year, 0, 1) <= t1; year += every) ticks.push({ t: +new Date(year, 0, 1), label: say(String(year), year + "年") });
+    } else if (days > 120) {
       const d = new Date(start.getFullYear(), start.getMonth() + 1, 1);
       const every = Math.ceil(days / 30 / maxTicks);
       for (let i = 0; d <= t1; i++, d.setMonth(d.getMonth() + 1)) if (i % every === 0) ticks.push({ t: +d, label: d.getMonth() === 0 ? say("Jan " + d.getFullYear(), d.getFullYear() + "年1月") : monthName(d) });
@@ -353,5 +358,5 @@
     });
   }
 
-  window.Charts = { line, bars, spark, intervals, diverging, segments, fmtDay, fmtDayLong, fmtNum, setLanguage };
+  window.Charts = { line, bars, spark, intervals, diverging, segments, fmtDay, fmtDayYear, fmtDayLong, fmtNum, setLanguage };
 })();

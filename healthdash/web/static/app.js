@@ -10,6 +10,8 @@
   const C = window.Charts;
   const DAY = 864e5;
   const LANG_KEY = "healthdash-lang";
+  const PERIOD_KEY = "healthdash-period";      // the time range of the trend charts, remembered on this device
+  const GOAL_KEY = "healthdash-goal-period";   // the same for the goals
 
   // ---- language ----------------------------------------------------------------------
   let LANG = localStorage.getItem(LANG_KEY) === "zh" ? "zh" : "en";
@@ -155,8 +157,8 @@
     EXPLANATIONS = payload.explanations || {};
     setLanguage(LANG);
     if (!listening) { listening = true; listenOnce(); }
-    const span = (p0) => (p0.first_day ? (parseDay(p0.asof) - parseDay(p0.first_day)) / DAY : 0);
-    const state = { range: span(payload) <= 35 ? 30 : 90, goalRange: "30" };
+    const goalRange = localStorage.getItem(GOAL_KEY);
+    const state = { period: savedPeriod(), goalRange: GOAL_RANGES.some(([key]) => key === goalRange) ? goalRange : "30" };
     const render = () => {
       hideBubble();
       root.textContent = "";
@@ -208,23 +210,10 @@
     const th = el("div", "block-head", null, trends);
     sectionTitle(th, t("Trends", "趋势"), "section_trends",
       t("How things have moved over time. Tap a chart to see a day's numbers.", "各项指标随时间的变化。点一下图表可以看到某一天的数字。"));
-    const seg = el("div", "segmented", null, th);
-    seg.setAttribute("role", "group");
-    seg.setAttribute("aria-label", t("Date range", "时间范围"));
-    const ranges = [[30, t("30 days", "30天")], [90, t("90 days", "90天")], [365, t("1 year", "1年")], [0, t("All", "全部")]];
-    ranges.forEach(([d, label]) => {
-      const b = el("button", d === state.range ? "on" : "", label, seg);
-      b.type = "button";
-      b.setAttribute("aria-pressed", d === state.range);
-      b.onclick = () => {
-        state.range = d;
-        renderTrends();
-        seg.querySelectorAll("button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
-      };
-    });
+    const chooser = el("div", "period", null, trends);
     const grid = el("div", "chart-grid", null, trends);
-    const renderTrends = () => { grid.style.opacity = 0.6; trendCharts(grid, p, state.range); grid.style.opacity = 1; };
-    renderTrends();
+    periodChooser(chooser, p, state, () => trendCharts(grid, p, state.period));
+    trendCharts(grid, p, state.period);
 
     // Insights
     insightsSection(root, p, opts);
@@ -337,6 +326,7 @@
       b.setAttribute("aria-pressed", key === state.goalRange);
       b.onclick = () => {
         state.goalRange = key;
+        localStorage.setItem(GOAL_KEY, key);
         seg.querySelectorAll("button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
         draw();
       };
@@ -408,18 +398,97 @@
   }
 
   // ---- trend charts -------------------------------------------------------------------
-  function trendCharts(grid, p, rangeDays) {
+  // ---- the time range of the trend charts ----------------------------------------------
+  // A period is { key }, or { key: "dates", from: "2024-01-01", to: "2024-06-30" }.
+  const PERIODS = [["30", 30, ["30 days", "30天"]], ["90", 90, ["90 days", "90天"]], ["180", 180, ["6 months", "半年"]],
+    ["365", 365, ["1 year", "1年"]], ["all", 0, ["All", "全部"]], ["dates", 0, ["Choose dates", "选择日期"]]];
+  const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || "");
+  const dayText = (time) => { const d = new Date(time); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-"); };
+
+  function savedPeriod() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PERIOD_KEY));
+      if (PERIODS.some(([key]) => key === saved.key) && (saved.key !== "dates" || (isDay(saved.from) && isDay(saved.to)))) return saved;
+    } catch (e) { /* nothing saved yet */ }
+    return { key: "all" };
+  }
+  // The first and last day of a period. "All" starts at the first day that has any data for the charts.
+  function periodDays(p, period) {
+    if (period.key === "dates") return [parseDay(period.from), parseDay(period.to)];
+    const end = parseDay(p.asof), length = PERIODS.find(([key]) => key === period.key)[1];
+    if (length) { const d = new Date(end); d.setDate(d.getDate() - length + 1); return [d.getTime(), end]; }
+    const columns = ["resting_hr", "hrv", "sleep_min", "steps"].map((name) => p.series[name]);
+    const first = p.series.day.findIndex((_, i) => columns.some((c) => c[i] !== null));
+    const starts = [first < 0 ? null : p.series.day[first], p.bp_sessions.length ? p.bp_sessions[0].ts.slice(0, 10) : null].filter(Boolean);
+    return [starts.length ? parseDay(starts.sort()[0]) : end, end];
+  }
+
+  function periodChooser(box, p, state, redrawCharts) {
+    const [oldest, newest] = periodDays(p, { key: "all" }).map(dayText);
+    const seg = el("div", "segmented", null, box);
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", t("Date range", "时间范围"));
+    const dates = el("div", "period-dates", null, box);
+    const dateBox = (label) => {
+      const wrap = el("label", null, label, dates), input = el("input", null, null, wrap);
+      input.type = "date"; input.min = oldest; input.max = newest;
+      return input;
+    };
+    const from = dateBox(t("From", "从")), to = dateBox(t("To", "到"));
+    const note = el("p", "period-note", null, box);
+    note.setAttribute("role", "status");
+
+    const update = () => {
+      seg.querySelectorAll("button").forEach((b) => { const on = b.dataset.key === state.period.key; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+      dates.hidden = state.period.key !== "dates";
+      const days = periodDays(p, state.period).map(dayText);
+      [from.value, to.value] = days;
+      const goesBack = t(" Data goes back to ", " 最早的数据：") + longDate(oldest) + t(".", "。");
+      note.textContent = state.period.key === "all"
+        ? t("Everything since ", "全部数据，从 ") + longDate(oldest) + t(". Each chart starts where its own data starts.", " 开始。每个图表从各自最早的数据开始。")
+        : t("Showing ", "显示 ") + longDate(days[0]) + " – " + longDate(days[1]) + t(".", "。") + goesBack;
+    };
+    const choose = (period) => {
+      state.period = period;
+      localStorage.setItem(PERIOD_KEY, JSON.stringify(period));
+      update();
+      redrawCharts();
+    };
+    PERIODS.forEach(([key, , words]) => {
+      const b = el("button", "", t(words[0], words[1]), seg);
+      b.type = "button";
+      b.dataset.key = key;
+      b.onclick = () => {
+        if (key !== "dates") return choose({ key });
+        const days = periodDays(p, state.period).map(dayText);   // start from what's on screen now
+        choose({ key, from: days[0], to: days[1] });
+      };
+    });
+    from.onchange = to.onchange = () => {
+      if (!isDay(from.value) || !isDay(to.value)) return;   // still typing, or cleared
+      const [first, last] = [from.value, to.value].sort();
+      if (first < "1990-01-01") return;                     // a year typed halfway, like 0002
+      choose({ key: "dates", from: first, to: last });
+    };
+    update();
+  }
+
+  function trendCharts(grid, p, period) {
     grid.textContent = "";
-    const end = parseDay(p.asof);
-    const start = rangeDays ? end - (rangeDays - 1) * DAY : parseDay(p.first_day || p.asof);
-    const domain = [start, end];
-    const weekly = (end - start) / DAY > 120;
+    const [start, end] = periodDays(p, period);
+    const chosen = [start, end];
+    // Under "All", a chart starts where its own data starts, so ten years of steps don't squeeze one year of readings.
+    const domainOf = (times) => (period.key === "all" && times.length ? [Math.min(times[0], end - 6 * DAY), end] : chosen);
+    // Long ranges are averaged, or the bars would be too thin to see.
+    const stepOf = (domain) => { const days = (domain[1] - domain[0]) / DAY; return days > 730 ? "month" : days > 120 ? "week" : "day"; };
+    const UNIT_DAYS = { day: 1, week: 7, month: 30.44 };
     const S = p.series;
     const days = S.day.map(parseDay);
     const idx = days.map((x, i) => i).filter((i) => days[i] >= start && days[i] <= end);
     const col = (name) => idx.map((i) => [days[i], S[name][i]]).filter((q) => q[1] !== null);
     const g1 = varOf("--series-1"), g2 = varOf("--series-2"), g3 = varOf("--series-3");
-    const weekOf = (d) => t("Week of " + C.fmtDay(d), C.fmtDay(d) + "当周");
+    const tipOf = { day: undefined, week: (d) => t("Week of " + C.fmtDayYear(d), C.fmtDayYear(d) + "当周"),
+      month: (d) => d.toLocaleDateString(locale(), { month: "long", year: "numeric" }) };
     const noData = t("No data in this range yet", "这段时间还没有数据");
 
     // Blood pressure
@@ -428,12 +497,13 @@
       t("Each dot is one sitting. The lines show your running average; the guide lines mark 130/80, where 'high' starts.",
         "每个点是一次测量。实线是滑动平均；130/80 处的参考线是高血压的起点。"), true);
     const avg = (key) => bp.map((s, i) => { const w = bp.slice(Math.max(0, i - 4), i + 1); return [s.t, Math.round(w.reduce((a, b) => a + b[key], 0) / w.length)]; });
+    const bpDot = bp.length > 200 ? 3 : 4;
     C.line(bpCard, {
-      domain, height: 260, label: t("Blood pressure readings over time", "血压读数随时间的变化"),
+      domain: domainOf(bp.map((s) => s.t)), height: 260, label: t("Blood pressure readings over time", "血压读数随时间的变化"),
       legend: [{ name: t("Top number (systolic)", "高压（收缩压）"), color: g1, kind: "line" }, { name: t("Bottom number (diastolic)", "低压（舒张压）"), color: g2, kind: "line" }],
       series: [
-        { name: t("Top", "高压"), color: g1, points: bp.map((s) => [s.t, s.sys]), line: false, dots: true, faint: true },
-        { name: t("Bottom", "低压"), color: g2, points: bp.map((s) => [s.t, s.dia]), line: false, dots: true, faint: true },
+        { name: t("Top", "高压"), color: g1, points: bp.map((s) => [s.t, s.sys]), line: false, dots: true, faint: true, r: bpDot },
+        { name: t("Bottom", "低压"), color: g2, points: bp.map((s) => [s.t, s.dia]), line: false, dots: true, faint: true, r: bpDot },
         { name: "", color: g1, points: avg("sys"), noTip: true },
         { name: "", color: g2, points: avg("dia"), noTip: true },
       ],
@@ -445,20 +515,23 @@
 
     // Resting HR and HRV (two charts: never two y-axes on one chart)
     const roll = (pts, n) => pts.map((q, i) => { const w = pts.slice(Math.max(0, i - n + 1), i + 1); return [q[0], Math.round((w.reduce((a, b) => a + b[1], 0) / w.length) * 10) / 10]; });
-    const rhr = col("resting_hr");
+    const smooth = (step) => (step === "month" ? 30 : 7);
+    const averageName = (step) => t(`${smooth(step)}-day average`, `${smooth(step)}天平均`);
+    const rhr = col("resting_hr"), rhrDomain = domainOf(rhr.map((q) => q[0])), rhrStep = stepOf(rhrDomain);
     C.line(chartCard(grid, t("Resting heart rate", "静息心率"), "chart_rhr",
-      t("Lower usually means better fitness. Daily values, with a 7-day average.", "通常越低体能越好。点是每天的数值，线是7天平均。")), {
-      domain, label: t("Resting heart rate", "静息心率"), legend: [], empty: noData,
-      series: [{ name: t("Daily", "当天"), color: g1, points: rhr, line: false, dots: !weekly, faint: true, r: 3 },
-               { name: t("7-day average", "7天平均"), color: g1, points: roll(rhr, 7), maxGapDays: 4 }],
+      rhrStep === "day" ? t("Lower usually means better fitness. Daily values, with a 7-day average.", "通常越低体能越好。点是每天的数值，线是7天平均。")
+        : t(`Lower usually means better fitness. The line is the ${smooth(rhrStep)}-day average.`, `通常越低体能越好。线是${smooth(rhrStep)}天平均。`)), {
+      domain: rhrDomain, label: t("Resting heart rate", "静息心率"), legend: [], empty: noData,
+      series: [{ name: t("Daily", "当天"), color: g1, points: rhr, line: false, dots: rhrStep === "day", faint: true, r: 3 },
+               { name: averageName(rhrStep), color: g1, points: roll(rhr, smooth(rhrStep)), maxGapDays: 4 }],
       fmt: (v) => v + t(" bpm", " 次/分"),
     });
-    const hrv = col("hrv");
+    const hrv = col("hrv"), hrvDomain = domainOf(hrv.map((q) => q[0])), hrvStep = stepOf(hrvDomain);
     C.line(chartCard(grid, t("Heart-rate variability (HRV)", "心率变异性（HRV）"), "chart_hrv",
-      t("Higher usually means better recovery. It's noisy day to day, so watch the 7-day line.", "通常越高恢复越好。每天波动大，所以看7天平均线。")), {
-      domain, label: t("Heart-rate variability", "心率变异性"), legend: [], empty: noData,
-      series: [{ name: t("Daily", "当天"), color: g2, points: hrv, line: false, dots: !weekly, faint: true, r: 3 },
-               { name: t("7-day average", "7天平均"), color: g2, points: roll(hrv, 7), maxGapDays: 4 }],
+      t(`Higher usually means better recovery. It's noisy day to day, so watch the ${smooth(hrvStep)}-day line.`, `通常越高恢复越好。每天波动大，所以看${smooth(hrvStep)}天平均线。`)), {
+      domain: hrvDomain, label: t("Heart-rate variability", "心率变异性"), legend: [], empty: noData,
+      series: [{ name: t("Daily", "当天"), color: g2, points: hrv, line: false, dots: hrvStep === "day", faint: true, r: 3 },
+               { name: averageName(hrvStep), color: g2, points: roll(hrv, smooth(hrvStep)), maxGapDays: 4 }],
       fmt: (v) => v + t(" ms", " 毫秒"),
     });
 
@@ -472,39 +545,46 @@
       if (sum < q.total * 0.5) q.values = [0, q.total, 0];
       return q;
     });
-    C.bars(chartCard(grid, t("Sleep", "睡眠"), "chart_sleep", weekly
-      ? t("Average per night, by week.", "按周显示每晚平均。")
+    const sleepStep = stepOf(domainOf(sleepPts.map((q) => q.t)));
+    C.bars(chartCard(grid, t("Sleep", "睡眠"), "chart_sleep", sleepStep !== "day"
+      ? (sleepStep === "week" ? t("Average per night, by week.", "按周显示每晚平均。") : t("Average per night, by month.", "按月显示每晚平均。"))
       : t("Hours asleep each night, by stage. The guide line marks 7 hours.", "每晚睡眠小时数，按阶段显示。参考线是7小时。")), {
-      domain: weekly ? undefined : domain, unitDays: weekly ? 7 : 1, label: t("Sleep per night", "每晚睡眠"), empty: noData,
+      domain: sleepStep === "day" ? domainOf(sleepPts.map((q) => q.t)) : undefined, unitDays: UNIT_DAYS[sleepStep], label: t("Sleep per night", "每晚睡眠"), empty: noData,
       series: [{ name: t("Deep", "深度睡眠"), color: g2 }, { name: t("Core", "核心睡眠"), color: g1 }, { name: t("REM", "快速眼动"), color: g3 }],
-      points: weekly ? weeklyStack(sleepPts) : sleepPts, refs: [{ y: 7, label: t("7 h", "7小时") }],
+      points: averaged(sleepPts, sleepStep), refs: [{ y: 7, label: t("7 h", "7小时") }],
       fmt: (v) => hm(v * 60), totalLabel: t("Total asleep", "总睡眠"),
-      tipTitle: weekly ? weekOf : undefined,
+      tipTitle: tipOf[sleepStep],
     });
 
     // Steps
     const steps = col("steps").map(([day, v]) => ({ t: day, values: [v] }));
     const mean = steps.length ? Math.round(steps.reduce((a, b) => a + b.values[0], 0) / steps.length) : null;
     const meanText = mean ? mean.toLocaleString() : "–";
-    C.bars(chartCard(grid, t("Steps", "步数"), "chart_steps", weekly
-      ? t("Daily average, by week.", "按周显示每天平均。")
+    const stepsStep = stepOf(domainOf(steps.map((q) => q.t)));
+    C.bars(chartCard(grid, t("Steps", "步数"), "chart_steps", stepsStep !== "day"
+      ? (stepsStep === "week" ? t(`Daily average, by week. Average over this range: ${meanText}.`, `按周显示每天平均。这段时间平均：${meanText} 步。`)
+        : t(`Daily average, by month. Average over this range: ${meanText}.`, `按月显示每天平均。这段时间平均：${meanText} 步。`))
       : t(`Steps per day. Average over this range: ${meanText}.`, `每天的步数。这段时间平均：${meanText} 步。`)), {
-      domain: weekly ? undefined : domain, unitDays: weekly ? 7 : 1, label: t("Steps per day", "每天步数"), empty: noData,
-      series: [{ name: t("Steps", "步数"), color: g1 }], points: weekly ? weeklyStack(steps) : steps,
+      domain: stepsStep === "day" ? domainOf(steps.map((q) => q.t)) : undefined, unitDays: UNIT_DAYS[stepsStep], label: t("Steps per day", "每天步数"), empty: noData,
+      series: [{ name: t("Steps", "步数"), color: g1 }], points: averaged(steps, stepsStep),
       fmt: (v) => Math.round(v).toLocaleString(),
-      tipTitle: weekly ? weekOf : undefined,
+      tipTitle: tipOf[stepsStep],
     });
   }
 
-  function weeklyStack(pts) {
-    const weeks = new Map();
+  // One bar per day, or the average of each week (from Monday) or month.
+  function averaged(pts, step) {
+    if (step === "day") return pts;
+    const groups = new Map();
     pts.forEach((q) => {
-      const d = new Date(q.t); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); d.setHours(0, 0, 0, 0);
+      const d = new Date(q.t);
+      d.setDate(step === "month" ? 1 : d.getDate() - ((d.getDay() + 6) % 7));
+      d.setHours(0, 0, 0, 0);
       const k = d.getTime();
-      if (!weeks.has(k)) weeks.set(k, []);
-      weeks.get(k).push(q.values);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(q.values);
     });
-    return [...weeks.entries()].sort((a, b) => a[0] - b[0]).map(([time, vals]) => ({
+    return [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([time, vals]) => ({
       t: time, values: vals[0].map((_, j) => vals.reduce((a, v) => a + v[j], 0) / vals.length),
     }));
   }

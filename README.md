@@ -80,7 +80,8 @@ within a minute (while the app is running; `make launchagent` starts it at login
 each compared with the person's own usual.
 
 **Trends:** blood pressure sittings with running averages and the 130/80 lines, resting HR, HRV, sleep stages and
-steps over 30 days, 90 days, 1 year or all time.
+steps over 30 days, 90 days, 6 months, 1 year, all time or any dates you choose. It opens on all time, and each device
+remembers the last choice.
 
 **Insights** (19 to start, plus 9 extras). Each one waits until there's enough data and shows its progress ("12 of 30 sittings") until then:
 
