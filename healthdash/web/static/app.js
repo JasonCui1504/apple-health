@@ -491,15 +491,17 @@
       month: (d) => d.toLocaleDateString(locale(), { month: "long", year: "numeric" }) };
     const noData = t("No data in this range yet", "这段时间还没有数据");
 
-    // Blood pressure
-    const bp = p.bp_sessions.map((s) => ({ t: parseTs(s.ts), ...s })).filter((s) => s.t >= start && s.t <= end + DAY);
+    // Blood pressure. Sittings have a time of day, so this chart runs to the end of the last day, not to its first minute.
+    const lastDay = new Date(end);
+    const bpEnd = lastDay.setDate(lastDay.getDate() + 1);
+    const bp = p.bp_sessions.map((s) => ({ t: parseTs(s.ts), ...s })).filter((s) => s.t >= start && s.t < bpEnd);
     const bpCard = chartCard(grid, t("Blood pressure", "血压"), "chart_bp",
       t("Each dot is one sitting. The lines show your running average; the guide lines mark 130/80, where 'high' starts.",
         "每个点是一次测量。实线是滑动平均；130/80 处的参考线是高血压的起点。"), true);
     const avg = (key) => bp.map((s, i) => { const w = bp.slice(Math.max(0, i - 4), i + 1); return [s.t, Math.round(w.reduce((a, b) => a + b[key], 0) / w.length)]; });
     const bpDot = bp.length > 200 ? 3 : 4;
     C.line(bpCard, {
-      domain: domainOf(bp.map((s) => s.t)), height: 260, label: t("Blood pressure readings over time", "血压读数随时间的变化"),
+      domain: [domainOf(bp.map((s) => s.t))[0], bpEnd], height: 260, label: t("Blood pressure readings over time", "血压读数随时间的变化"),
       legend: [{ name: t("Top number (systolic)", "高压（收缩压）"), color: g1, kind: "line" }, { name: t("Bottom number (diastolic)", "低压（舒张压）"), color: g2, kind: "line" }],
       series: [
         { name: t("Top", "高压"), color: g1, points: bp.map((s) => [s.t, s.sys]), line: false, dots: true, faint: true, r: bpDot },
